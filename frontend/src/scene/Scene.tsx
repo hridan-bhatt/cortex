@@ -15,8 +15,6 @@ import { STRATA_DEFINITIONS, Theme3DValues } from '../domain/strata';
 import { updateBackdropParallax } from '../ui/Backdrop';
 import { useImpactRunner } from '../ui/useImpactRunner';
 
-const _simCentroid = new THREE.Vector3();
-
 let globalFog: THREE.Fog | null = null;
 let globalHemi: THREE.HemisphereLight | null = null;
 let globalDir1: THREE.DirectionalLight | null = null;
@@ -147,7 +145,6 @@ const CameraController: React.FC = () => {
   const whatIfData = useCortexStore((state) => state.whatIfData);
   const queryMode = useCortexStore((state) => state.queryMode);
   const simTargetId = useCortexStore((state) => state.simTargetId);
-  const simFailedNodeIds = useCortexStore((state) => state.simFailedNodeIds);
   const setSelectedNodeId = useCortexStore((state) => state.setSelectedNodeId);
   const clearImpact = useCortexStore((state) => state.clearImpact);
   const frameDistance = useCortexStore((state) => state.frameDistance);
@@ -156,6 +153,9 @@ const CameraController: React.FC = () => {
   const maxZoomDistance = frameDistance > 0
     ? Math.min(340, Math.max(220, Math.round(frameDistance * 1.25)))
     : 320;
+  const effectiveMaxZoomDistance = queryMode === 'simulate'
+    ? Math.max(maxZoomDistance, 650)
+    : maxZoomDistance;
 
 
   // Phase 1 Search & Fly-To
@@ -175,6 +175,8 @@ const CameraController: React.FC = () => {
   // Track mode transition for handoff camera glide
   const prevModeRef = useRef<string>(mode);
   const prevAdapterRef = useRef<string>(adapter);
+  const prevQueryModeRef = useRef<string>(queryMode);
+  const prevSimTargetRef = useRef<string | null>(simTargetId);
   const lastHandledFlyToRef = useRef<number>(0);
   const lastWorldFramingRef = useRef<number>(0);
 
@@ -295,38 +297,54 @@ const CameraController: React.FC = () => {
 
     const fovRad = (45 * Math.PI) / 180;
     const isHospital = adapter === 'hospital';
+    const isSimulate = queryMode === 'simulate';
     const isFullWorld = posList.length >= Math.max(1, positions.size - 1);
     const isDesktop = size.width >= 960;
 
-    // Reserve left space for VerbRail (56px) + i..viii category column (~225px), and right space for 360px Inspector
+    // Reserve left space for VerbRail (56px) + i..viii category column (~225px), right space for Inspector (hidden in simulate),
+    // and bottom space for SimConsole (~268px) when in simulate mode so the full graph shifts cleanly above it.
     const leftPadPx = isDesktop ? (isFullWorld ? 298 : 160) : 56;
     const rightPadPx = isDesktop
-      ? (isFullWorld || queryMode === 'impact' ? 368 : 80)
+      ? (isSimulate ? 48 : (isFullWorld || queryMode === 'impact' ? 368 : 80))
       : 24;
+    const topPadPx = isSimulate ? 88 : 54;
+    const bottomPadPx = isSimulate ? 276 : 54;
     const usableWidth = Math.max(size.width - leftPadPx - rightPadPx, size.width * 0.42);
-    const usableHeight = Math.max(size.height - 110, size.height * 0.72);
+    const usableHeight = isSimulate
+      ? Math.max(size.height - topPadPx - bottomPadPx, 220)
+      : Math.max(size.height - 110, size.height * 0.72);
     const usableAspect = usableWidth / (usableHeight || 1);
 
-    const distH = (height * (isHospital ? 1.25 : 1.12)) / (2 * Math.tan(fovRad / 2));
+    const heightScale = isSimulate ? (size.height || 900) / usableHeight : 1;
+    const vMargin = isHospital ? 1.25 : (isSimulate ? 1.28 : 1.12);
+    const distH = (height * vMargin * heightScale) / (2 * Math.tan(fovRad / 2));
     const distW = (width * (isHospital ? 1.25 : 1.14)) / (2 * Math.tan(fovRad / 2) * usableAspect);
-    const dist = isHospital ? Math.max(distH, distW) : Math.max(distH, distW, 145);
+    const halfDepth = isSimulate ? Math.max(maxZ - minZ, 0) / 2 : 0;
+    const dist = (isHospital ? Math.max(distH, distW) : Math.max(distH, distW, 145)) + halfDepth;
 
-    // Shift look target so the graph sits cleanly between left category labels and right Inspector
+    // Shift look target so the graph sits cleanly between left category labels / right panel and above bottom SimConsole
     const zoneCenterPx = (leftPadPx + (size.width - rightPadPx)) / 2;
     const deltaPx = zoneCenterPx - size.width / 2;
     const worldPerPx = (2 * dist * Math.tan(fovRad / 2)) / (size.height || 900);
     const lookX = centerX - deltaPx * worldPerPx;
 
-    const endLook = new THREE.Vector3(lookX, centerY, centerZ);
+    let lookY = centerY;
+    if (isSimulate) {
+      const zoneCenterYPx = (topPadPx + (size.height - bottomPadPx)) / 2;
+      const deltaPy = zoneCenterYPx - size.height / 2;
+      lookY = centerY + deltaPy * worldPerPx;
+    }
+
+    const endLook = new THREE.Vector3(lookX, lookY, centerZ);
     const endCam = isHospital
       ? new THREE.Vector3(
           lookX + 0.10 * width,
-          centerY + 0.08 * height,
+          lookY + 0.08 * height,
           centerZ + dist
         )
       : new THREE.Vector3(
           lookX + 0.08 * width,
-          centerY + 0.14 * height + 8,
+          lookY + 0.14 * height + 8,
           centerZ + dist
         );
     const frameDistance = endCam.distanceTo(endLook);
@@ -570,22 +588,34 @@ const CameraController: React.FC = () => {
     }
   }, [whatIfData, mode, positions, size.width, size.height]);
 
-  // 4f. Simulation Mode Framing Glide (1.4s easeOutCubic)
+  // 4f. Simulation Mode Framing Glide: lift full graph above bottom SimConsole on enter/target run, restore on exit
   useEffect(() => {
-    if (mode !== 'instrument' || queryMode !== 'simulate' || !simTargetId) return;
-    const tPos = positions.get(simTargetId);
-    if (!tPos) return;
+    const prevQueryMode = prevQueryModeRef.current;
+    const prevSimTarget = prevSimTargetRef.current;
+    prevQueryModeRef.current = queryMode;
+    prevSimTargetRef.current = simTargetId;
 
-    const pose = computeFramingPose([tPos]);
-    if (pose) {
-      triggerGlide(pose.endCam, pose.endLook, 1200, {
-        bracketInfo: {
-          positions: [tPos],
-          stamp: `simulate · ${useCortexStore.getState().simTargetName || 'target'}`,
-        },
-      });
+    if (mode !== 'instrument' || positions.size === 0) return;
+
+    const allPos = Array.from(positions.values());
+    const enteringSimulate = prevQueryMode !== 'simulate' && queryMode === 'simulate';
+    const simTargetStarted = queryMode === 'simulate' && simTargetId && simTargetId !== prevSimTarget;
+    const exitingSimulate = prevQueryMode === 'simulate' && queryMode !== 'simulate' && queryMode !== 'cycles';
+
+    if (enteringSimulate || simTargetStarted) {
+      const pose = computeFramingPose(allPos);
+      if (pose) {
+        triggerGlide(pose.endCam, pose.endLook, 900, simTargetStarted && simTargetId ? {
+          onComplete: () => setPingNodeId(simTargetId),
+        } : undefined);
+      }
+    } else if (exitingSimulate) {
+      const pose = computeFramingPose(allPos);
+      if (pose) {
+        triggerGlide(pose.endCam, pose.endLook, 900);
+      }
     }
-  }, [simTargetId, queryMode, mode, positions, size.width, size.height]);
+  }, [simTargetId, queryMode, mode, positions, size.width, size.height, setPingNodeId]);
 
   // 5. Select Re-Target Rule (fixes the yank):
 
@@ -740,8 +770,10 @@ const CameraController: React.FC = () => {
       const currTgt = (isZoomDamping.current ? goalLookAt.current : activeControls.target).clone();
       const currDist = Math.max(currCam.distanceTo(currTgt), 0.001);
 
-      const fd = useCortexStore.getState().frameDistance;
-      const wheelMaxDist = fd > 0 ? Math.min(340, Math.max(220, Math.round(fd * 1.25))) : 320;
+      const state = useCortexStore.getState();
+      const fd = state.frameDistance;
+      const baseMaxDist = fd > 0 ? Math.min(340, Math.max(220, Math.round(fd * 1.25))) : 320;
+      const wheelMaxDist = state.queryMode === 'simulate' ? Math.max(baseMaxDist, 650) : baseMaxDist;
       const anchor = zoomAnchorRef.current;
 
       if (!isZoomOut) {
@@ -768,7 +800,6 @@ const CameraController: React.FC = () => {
         const raycaster = new THREE.Raycaster();
         raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), virtCam);
 
-        const state = useCortexStore.getState();
         const hoveredPos = state.hoveredNodeId ? state.positions.get(state.hoveredNodeId) : undefined;
         const planeOrigin = hoveredPos
           ? new THREE.Vector3(hoveredPos.x, hoveredPos.y, hoveredPos.z)
@@ -974,34 +1005,6 @@ const CameraController: React.FC = () => {
       }
     }
 
-    // 4. Continuous centroid camera easing during simulation (k = 1 - exp(-0.8 * dt))
-    if (
-      !isGliding.current &&
-      !isRetargeting.current &&
-      !isZoomDamping.current &&
-      mode === 'instrument' &&
-      queryMode === 'simulate' &&
-      simFailedNodeIds.size > 0 &&
-      controlsRef.current
-    ) {
-      let sx = 0, sy = 0, sz = 0, cnt = 0;
-      simFailedNodeIds.forEach((id) => {
-        const p = positions.get(id);
-        if (p) {
-          sx += p.x;
-          sy += p.y;
-          sz += p.z;
-          cnt++;
-        }
-      });
-      if (cnt > 0) {
-        _simCentroid.set(sx / cnt, sy / cnt, sz / cnt);
-        const kCentroid = 1 - Math.exp(-0.8 * Math.min(delta, 0.1));
-        controlsRef.current.target.lerp(_simCentroid, kCentroid);
-        controlsRef.current.update();
-      }
-    }
-
     // 5. Parallax Whisper: update backdrop offset driven by camera orbit & descent
     if (controlsRef.current) {
       const target = controlsRef.current.target;
@@ -1026,7 +1029,7 @@ const CameraController: React.FC = () => {
       enableZoom={false} // Custom zoom-to-cursor engine handles zoom
       enablePan
       minDistance={14}
-      maxDistance={maxZoomDistance}
+      maxDistance={effectiveMaxZoomDistance}
       maxPolarAngle={1.45}
       autoRotate={false}
     />
