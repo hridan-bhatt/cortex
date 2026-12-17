@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
@@ -26,7 +26,7 @@ const DynamicFog: React.FC = () => {
   const { scene } = useThree();
   const positions = useCortexStore((state) => state.positions);
   const frameDistance = useCortexStore((state) => state.frameDistance);
-  const theme = useCortexStore.getState().theme;
+  const theme = useCortexStore((state) => state.theme);
   const fogRef = useRef<THREE.Fog | null>(null);
 
   const { near, far } = useMemo(() => {
@@ -472,7 +472,7 @@ const CameraController: React.FC = () => {
         triggerGlide(pose.endCam, pose.endLook, 1400, {
           bracketInfo: {
             positions: depPos,
-            stamp: `dependents · ${reverseDepsData.totalDependents} nodes`,
+            stamp: `${reverseDepsData.direction === 'forward' ? 'dependencies' : 'dependents'} · ${reverseDepsData.totalDependents} nodes`,
           },
         });
       }
@@ -892,7 +892,7 @@ const CameraController: React.FC = () => {
 };
 
 const LightingRig: React.FC = () => {
-  const theme = useCortexStore.getState().theme;
+  const theme = useCortexStore((state) => state.theme);
   const hemiRef = useRef<THREE.HemisphereLight>(null);
   const dir1Ref = useRef<THREE.DirectionalLight>(null);
   const dir2Ref = useRef<THREE.DirectionalLight>(null);
@@ -952,9 +952,28 @@ const LightingRig: React.FC = () => {
   );
 };
 
-const RenderGate: React.FC = () => {
+interface RenderGateProps {
+  onContextLostChange?: (lost: boolean) => void;
+}
+
+const RenderGate: React.FC<RenderGateProps> = ({ onContextLostChange }) => {
   const { gl, scene, camera, setFrameloop } = useThree();
   useEffect(() => {
+    const canvas = gl.domElement;
+    const handleContextLost = (e: Event) => {
+      e.preventDefault();
+      console.warn('[webgl] Context lost. Preventing default to allow recovery.');
+      onContextLostChange?.(true);
+    };
+    const handleContextRestored = () => {
+      console.log('[webgl] Context restored. Re-rendering scene.');
+      onContextLostChange?.(false);
+      gl.render(scene, camera);
+    };
+    if (canvas) {
+      canvas.addEventListener('webglcontextlost', handleContextLost, false);
+      canvas.addEventListener('webglcontextrestored', handleContextRestored, false);
+    }
     (window as any).__cortex_render_frame = () => {
       gl.render(scene, camera);
     };
@@ -991,20 +1010,26 @@ const RenderGate: React.FC = () => {
 
     return () => {
       unsub();
+      if (canvas) {
+        canvas.removeEventListener('webglcontextlost', handleContextLost);
+        canvas.removeEventListener('webglcontextrestored', handleContextRestored);
+      }
       delete (window as any).__cortex_render_frame;
       delete (window as any).__cortex_apply_3d_theme;
     };
-  }, [gl, scene, camera, setFrameloop]);
+  }, [gl, scene, camera, setFrameloop, onContextLostChange]);
   return null;
 };
 
 export const Scene: React.FC = () => {
+  const [contextLost, setContextLost] = useState(false);
   const mode = useCortexStore((state) => state.mode);
   const clearBracketTarget = useCortexStore((state) => state.clearBracketTarget);
   const pingNodeId = useCortexStore((state) => state.pingNodeId);
   const setPingNodeId = useCortexStore((state) => state.setPingNodeId);
   const hoveredFiber = useCortexStore((state) => state.hoveredFiber);
   const hoveredNodeId = useCortexStore((state) => state.hoveredNodeId);
+  const pointerDownCoordsRef = useRef<{ x: number; y: number } | null>(null);
 
   return (
     <div className="w-full h-full relative">
@@ -1021,43 +1046,39 @@ export const Scene: React.FC = () => {
           alpha: true,
           powerPreference: 'high-performance',
           toneMapping: THREE.NoToneMapping,
-          preserveDrawingBuffer: true,
         }}
         dpr={[1, 2]}
         onPointerDown={(e) => {
-          clearBracketTarget();
-          // Click on empty space outside canvas clears selection / exits active query mode in instrument mode
-          if (mode === 'instrument' && e.target === e.currentTarget) {
-            const st = useCortexStore.getState();
-            if (st.queryMode === 'trace') {
-              st.clearTrace();
-            } else if (st.queryMode === 'cycles') {
-              st.clearCycles();
-            } else if (st.queryMode === 'whatif') {
-              st.clearWhatIf();
-            } else if (st.queryMode === 'simulate') {
-              st.clearSimulation();
-            } else if (st.queryMode === 'impact' || st.impactData !== null) {
-              st.clearImpact();
-            } else {
-              st.setSelectedNodeId(null);
-            }
-          }
+          pointerDownCoordsRef.current = { x: e.clientX, y: e.clientY };
         }}
-        onPointerMissed={() => {
+        onPointerMissed={(e) => {
+          // Ignore camera-orbit drags > 5px so dragging on empty space never wipes selection/query
+          if (pointerDownCoordsRef.current) {
+            const dx = e.clientX - pointerDownCoordsRef.current.x;
+            const dy = e.clientY - pointerDownCoordsRef.current.y;
+            if (dx * dx + dy * dy > 25) return;
+          }
           clearBracketTarget();
           if (mode === 'instrument') {
             const st = useCortexStore.getState();
             if (st.queryMode === 'trace') {
-              st.clearTrace();
+              if (st.traceData || st.reverseDepsData || st.traceError || st.reverseDepsError) {
+                st.clearTrace();
+              }
             } else if (st.queryMode === 'cycles') {
               st.clearCycles();
             } else if (st.queryMode === 'whatif') {
-              st.clearWhatIf();
+              if (st.whatIfData || st.whatIfError) {
+                st.clearWhatIf();
+              }
             } else if (st.queryMode === 'simulate') {
-              st.clearSimulation();
+              if (st.simStatus !== 'idle' || st.simEvents.length > 0) {
+                st.clearSimulation();
+              }
             } else if (st.queryMode === 'impact' || st.impactData !== null) {
-              st.clearImpact();
+              if (st.impactData || st.impactError) {
+                st.clearImpact();
+              }
             } else {
               st.setSelectedNodeId(null);
             }
@@ -1070,7 +1091,7 @@ export const Scene: React.FC = () => {
           }
         }}
       >
-        <RenderGate />
+        <RenderGate onContextLostChange={setContextLost} />
         <DynamicFog />
         <LightingRig />
 
@@ -1083,14 +1104,39 @@ export const Scene: React.FC = () => {
         <CameraController />
       </Canvas>
 
-      {/* R5b Fiber Hover Tooltip (pointer tooltip "{sourceName} → {targetName} · {RELATIONSHIP_TYPE} · conf {confidence}") */}
+      {/* WebGL Context Loss Recovery Overlay */}
+      {contextLost && (
+        <div className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-surface/90 backdrop-blur-sm select-none p-6 text-center">
+          <div className="font-mono text-[14px] text-ink font-medium tracking-tight mb-2">
+            graphics context suspended
+          </div>
+          <div className="font-mono text-[11px] text-muted max-w-sm mb-4">
+            the gpu device was suspended or reset by the system.
+          </div>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="px-3 py-1.5 bg-surface border border-hairline hover:border-ink font-mono text-[11px] text-ink transition-colors rounded-[2px] cursor-pointer"
+          >
+            restore cortex
+          </button>
+        </div>
+      )}
+
+      {/* R5b Fiber Hover Tooltip (clamped within viewport bounds) */}
       {hoveredFiber && mode === 'instrument' && !hoveredNodeId && (
         <div
           data-testid="fiber-tooltip"
-          className="fiber-hover-tooltip fixed pointer-events-none z-30 bg-surface border border-hairline px-2.5 py-1.5 shadow-2xl text-ink font-mono text-[11px] select-none rounded-[2px]"
+          className="fiber-hover-tooltip fixed pointer-events-none z-30 bg-surface border border-hairline px-2.5 py-1.5 shadow-2xl text-ink font-mono text-[11px] select-none rounded-[2px] max-w-[340px]"
           style={{
-            left: hoveredFiber.clientX + 16,
-            top: hoveredFiber.clientY + 20,
+            left:
+              typeof window !== 'undefined'
+                ? Math.max(64, Math.min(hoveredFiber.clientX + 16, window.innerWidth - 356))
+                : hoveredFiber.clientX + 16,
+            top:
+              typeof window !== 'undefined'
+                ? Math.max(48, Math.min(hoveredFiber.clientY + 20, window.innerHeight - 64))
+                : hoveredFiber.clientY + 20,
           }}
         >
           <div className="text-ink font-medium leading-tight">

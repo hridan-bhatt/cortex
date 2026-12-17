@@ -294,7 +294,6 @@ export function useDescentCamera() {
   const mode = useCortexStore((state) => state.mode);
   const theme = useCortexStore((state) => state.theme);
   const adapter = useCortexStore((state) => state.adapter);
-  const descentProgress = useCortexStore((state) => state.descentProgress);
   const positions = useCortexStore((state) => state.positions);
   const nodeStrata = useCortexStore((state) => state.nodeStrata);
   const strataMeta = useCortexStore((state) => state.strataMeta);
@@ -486,7 +485,8 @@ export function useDescentCamera() {
     // Single law driver: pd = lerp(pd, p, 1 - exp(-6 * dt))
     const dt = Math.min(delta, 0.1);
     const kProgress = 1 - Math.exp(-6 * dt);
-    dampedProgressRef.current += (descentProgress - dampedProgressRef.current) * kProgress;
+    const targetProgress = useCortexStore.getState().descentProgress;
+    dampedProgressRef.current += (targetProgress - dampedProgressRef.current) * kProgress;
     const pd = Math.max(0, Math.min(1, dampedProgressRef.current));
 
     // beatIndex = min(numBeats - 1, floor(pd * numBeats)) with 0.008 boundary hysteresis

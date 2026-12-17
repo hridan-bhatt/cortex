@@ -5,6 +5,7 @@ import {
   NodeDto,
   PathResponse,
   ReverseDependencyResponse,
+  DependencyDirection,
   CircularDependencyResponse,
   ChangeImpactResponse,
   ReasoningStreamEvent,
@@ -175,7 +176,12 @@ interface CortexState {
   clearSoloStrata: () => void;
   dismissError: () => void;
   handoff: () => void;
-  loadGraph: (adapter: string, forceIngest?: boolean, customPath?: string) => Promise<void>;
+  loadGraph: (
+    adapter: string,
+    forceIngest?: boolean,
+    customPath?: string,
+    options?: { preserveOnError?: boolean; keepMode?: boolean }
+  ) => Promise<void>;
   recoverStaleSession: () => Promise<void>;
 
   setQueryMode: (mode: QueryMode) => void;
@@ -197,6 +203,7 @@ interface CortexState {
   reverseDepsData: ReverseDependencyResponse | null;
   reverseDepsError: string | null;
   reverseDepsLoading: boolean;
+  depsDirection: DependencyDirection;
   setTraceSourceId: (id: string | null) => void;
   setTraceTargetId: (id: string | null) => void;
   setTraceData: (data: PathResponse | null) => void;
@@ -206,6 +213,7 @@ interface CortexState {
   setReverseDepsData: (data: ReverseDependencyResponse | null) => void;
   setReverseDepsError: (error: string | null) => void;
   setReverseDepsLoading: (loading: boolean) => void;
+  setDepsDirection: (direction: DependencyDirection) => void;
   clearTrace: () => void;
 
   // Cycles State & Actions
@@ -282,7 +290,7 @@ interface CortexState {
   rulesError: string | null;
   isRulesDrawerOpen: boolean;
   selectedRuleFilter: string | null;
-  loadRules: () => Promise<void>;
+  loadRules: (force?: boolean) => Promise<void>;
   setRulesDrawerOpen: (open: boolean) => void;
   toggleRulesDrawer: () => void;
   setSelectedRuleFilter: (ruleId: string | null) => void;
@@ -683,6 +691,7 @@ export const useCortexStore = create<CortexState>((set, get) => ({
     if (current === newMode) return;
     set({
       queryMode: newMode,
+      bracketTarget: null,
       impactData: null,
       impactError: null,
       impactStartTime: null,
@@ -697,6 +706,7 @@ export const useCortexStore = create<CortexState>((set, get) => ({
       reverseDepsData: null,
       reverseDepsError: null,
       reverseDepsLoading: false,
+      depsDirection: 'reverse',
       cyclesData: null,
       cyclesError: null,
       cyclesLoading: false,
@@ -716,6 +726,7 @@ export const useCortexStore = create<CortexState>((set, get) => ({
   setImpactHoveredNodeId: (impactHoveredNodeId) => set({ impactHoveredNodeId }),
   clearImpact: () => set({
     queryMode: 'explore',
+    bracketTarget: null,
     impactData: null,
     impactError: null,
     impactStartTime: null,
@@ -734,6 +745,7 @@ export const useCortexStore = create<CortexState>((set, get) => ({
   reverseDepsData: null,
   reverseDepsError: null,
   reverseDepsLoading: false,
+  depsDirection: 'reverse',
   setTraceSourceId: (traceSourceId) => set({ traceSourceId }),
   setTraceTargetId: (traceTargetId) => set({ traceTargetId }),
   setTraceData: (traceData) => set({ traceData }),
@@ -743,8 +755,10 @@ export const useCortexStore = create<CortexState>((set, get) => ({
   setReverseDepsData: (reverseDepsData) => set({ reverseDepsData }),
   setReverseDepsError: (reverseDepsError) => set({ reverseDepsError }),
   setReverseDepsLoading: (reverseDepsLoading) => set({ reverseDepsLoading }),
+  setDepsDirection: (depsDirection) => set({ depsDirection }),
   clearTrace: () => set({
     queryMode: 'explore',
+    bracketTarget: null,
     traceSourceId: null,
     traceTargetId: null,
     traceData: null,
@@ -754,6 +768,7 @@ export const useCortexStore = create<CortexState>((set, get) => ({
     reverseDepsData: null,
     reverseDepsError: null,
     reverseDepsLoading: false,
+    depsDirection: 'reverse',
     hoveredFiber: null,
   }),
 
@@ -770,6 +785,7 @@ export const useCortexStore = create<CortexState>((set, get) => ({
   setCyclesSelectedCycleId: (cyclesSelectedCycleId) => set({ cyclesSelectedCycleId }),
   clearCycles: () => set({
     queryMode: 'explore',
+    bracketTarget: null,
     cyclesData: null,
     cyclesError: null,
     cyclesLoading: false,
@@ -789,6 +805,7 @@ export const useCortexStore = create<CortexState>((set, get) => ({
   setWhatIfLoading: (whatIfLoading) => set({ whatIfLoading }),
   clearWhatIf: () => set({
     queryMode: 'explore',
+    bracketTarget: null,
     whatIfTargetId: null,
     whatIfData: null,
     whatIfError: null,
@@ -852,16 +869,22 @@ export const useCortexStore = create<CortexState>((set, get) => ({
         sequenceNumber: event.sequenceNumber,
       });
     } else if (evType === 'FACT_ASSERTED') {
-      const isImpactFact = status === 'FAILED' || status === 'IMPACTED' || status === 'REMOVED';
+      const isImpactFact =
+        status === 'FAILED' ||
+        status === 'IMPACTED' ||
+        status === 'REMOVED' ||
+        status.startsWith('CONFLICT');
       const matched = get().nodes.find(
         (n) => n.id === eid || n.entityId === eid || n.entityName === eid || (ename && n.entityName === ename)
       );
       if (matched && isImpactFact) {
         currentFailedIds.add(matched.id);
       }
-      if (isImpactFact && (eid || matched)) {
+      const nextFactId = fid || `fact-${event.sequenceNumber}`;
+      const alreadyExists = currentFailedEntities.some((fe) => fe.factId === nextFactId);
+      if (isImpactFact && (eid || matched) && !alreadyExists) {
         currentFailedEntities.push({
-          factId: fid || `fact-${event.sequenceNumber}`,
+          factId: nextFactId,
           entityId: eid || matched?.id || '',
           entityName: ename || matched?.entityName || eid || '',
           status: status,
@@ -950,6 +973,7 @@ export const useCortexStore = create<CortexState>((set, get) => ({
   clearSimulation: () =>
     set({
       queryMode: 'explore',
+      bracketTarget: null,
       simStatus: 'idle',
       simSimulationId: null,
       simTargetId: null,
@@ -974,12 +998,23 @@ export const useCortexStore = create<CortexState>((set, get) => ({
   rulesError: null,
   isRulesDrawerOpen: false,
   selectedRuleFilter: null,
-  loadRules: async () => {
-    if (get().rules.length > 0) return;
+  loadRules: async (force = false) => {
+    if (!force && get().rules.length > 0) return;
     set({ rulesLoading: true, rulesError: null });
     try {
       const data = await fetchRules();
-      set({ rules: data || [], rulesLoading: false });
+      const rules = data || [];
+      const validRuleIds = new Set(rules.map((r: RuleDto) => r.id));
+      const filteredFired = get().simRulesFired.filter((rf) => validRuleIds.has(rf.ruleId));
+      const currentFilter = get().selectedRuleFilter;
+      const validFilter = currentFilter && validRuleIds.has(currentFilter) ? currentFilter : null;
+
+      set({
+        rules,
+        rulesLoading: false,
+        simRulesFired: filteredFired,
+        selectedRuleFilter: validFilter,
+      });
     } catch (err: any) {
       console.warn('[rules] Failed to load rules:', err);
       set({ rulesError: err?.message || 'Failed to fetch rules', rulesLoading: false });
@@ -1002,6 +1037,7 @@ export const useCortexStore = create<CortexState>((set, get) => ({
   resetAllQueryModes: () => set({
     selectedRuleFilter: null,
     queryMode: 'explore',
+    bracketTarget: null,
     impactData: null,
     impactError: null,
     impactStartTime: null,
@@ -1016,6 +1052,7 @@ export const useCortexStore = create<CortexState>((set, get) => ({
     reverseDepsData: null,
     reverseDepsError: null,
     reverseDepsLoading: false,
+    depsDirection: 'reverse',
     cyclesData: null,
     cyclesError: null,
     cyclesLoading: false,
@@ -1051,10 +1088,15 @@ export const useCortexStore = create<CortexState>((set, get) => ({
     } else {
       current.add(index);
     }
-    set({ soloStrata: current, focusStratumIndex: index });
+    const nextFocus = current.has(index)
+      ? index
+      : current.size > 0
+      ? Array.from(current)[current.size - 1]
+      : null;
+    set({ soloStrata: current, focusStratumIndex: nextFocus });
   },
 
-  clearSoloStrata: () => set({ soloStrata: new Set() }),
+  clearSoloStrata: () => set({ soloStrata: new Set(), focusStratumIndex: null }),
   dismissError: () => set({ error: null }),
 
   handoff: () => {
@@ -1072,25 +1114,35 @@ export const useCortexStore = create<CortexState>((set, get) => ({
     }
   },
 
-  loadGraph: async (requestedAdapter: string, _forceIngest?: boolean, customPath?: string) => {
+  loadGraph: async (
+    requestedAdapter: string,
+    _forceIngest?: boolean,
+    customPath?: string,
+    options?: { preserveOnError?: boolean; keepMode?: boolean }
+  ) => {
     const previousAdapter = get().adapter;
+    const previousStatus = get().status;
     const derivedProjectName = customPath
       ? customPath.replace(/[/\\]+$/, '').split(/[/\\]/).pop() || 'project'
       : null;
 
-    set({
-      status: 'loading',
-      isPreloading: true,
-      preloaderStages: { ingest: false, graph: false, strata: false, layout: false, fibers: false },
-      loadingStage: customPath ? `analyzing ${derivedProjectName} …` : `ingesting ${requestedAdapter} …`,
-      error: null,
-    });
+    if (!options?.preserveOnError) {
+      set({
+        status: 'loading',
+        isPreloading: true,
+        preloaderStages: { ingest: false, graph: false, strata: false, layout: false, fibers: false },
+        loadingStage: customPath ? `analyzing ${derivedProjectName} …` : `ingesting ${requestedAdapter} …`,
+        error: null,
+      });
+    }
 
     try {
       let activeAdapter = requestedAdapter;
 
       // Explicit ingest of the requested adapter on every load makes boot state deterministic
-      set({ loadingStage: customPath ? `analyzing ${derivedProjectName} …` : `ingesting ${requestedAdapter} …` });
+      if (!options?.preserveOnError) {
+        set({ loadingStage: customPath ? `analyzing ${derivedProjectName} …` : `ingesting ${requestedAdapter} …` });
+      }
       const ingestResp = await ingest(requestedAdapter, customPath);
       const count = ingestResp.entityCount ?? ingestResp.entitiesIngested ?? 0;
       const returnedAdapter = ingestResp.adapter || requestedAdapter;
@@ -1104,6 +1156,17 @@ export const useCortexStore = create<CortexState>((set, get) => ({
           `Ingest validation failed: adapter "${requestedAdapter}" returned ${count} entities.`
         );
       }
+
+      if (options?.preserveOnError) {
+        set({
+          status: 'loading',
+          isPreloading: true,
+          preloaderStages: { ingest: true, graph: false, strata: false, layout: false, fibers: false },
+          loadingStage: customPath ? `analyzing ${derivedProjectName} …` : `ingesting ${requestedAdapter} …`,
+          error: null,
+        });
+      }
+
       activeAdapter = returnedAdapter;
       persistWorld(
         customPath
@@ -1276,6 +1339,7 @@ export const useCortexStore = create<CortexState>((set, get) => ({
       const nodeStillExists = graphData.nodes.some((n) => n.id === currentSelected);
 
       const isCustom = Boolean(customPath || activeAdapter === 'java');
+      const shouldEnterDescent = isCustom && !options?.keepMode;
       set({
         status: 'ready',
         adapter: activeAdapter,
@@ -1302,7 +1366,7 @@ export const useCortexStore = create<CortexState>((set, get) => ({
         error: null,
         customProjectPath: customPath || (activeAdapter === 'java' ? get().customProjectPath : null),
         customProjectName: derivedProjectName || (activeAdapter === 'java' ? get().customProjectName : null),
-        ...(isCustom
+        ...(shouldEnterDescent
           ? {
               mode: 'descent',
               descentProgress: 0,
@@ -1311,14 +1375,24 @@ export const useCortexStore = create<CortexState>((set, get) => ({
             }
           : {}),
       });
-      if (isCustom && typeof window !== 'undefined') {
+      if (shouldEnterDescent && typeof window !== 'undefined') {
         window.scrollTo(0, 0);
       }
     } catch (err: unknown) {
       console.error('Failed to load graph:', err);
-      // Requirement 2b: If custom project path no longer exists (moved/deleted folder, 400/404/500):
-      // fall back to vaultx AND surface a small honest notice in the preloader ("custom project path not found — loaded vaultx").
-      // Never a broken empty intro.
+      // If triggered from interactive Open Project dialog, keep the active world and rethrow for inline error display.
+      if (options?.preserveOnError) {
+        setActiveAdapter(previousAdapter);
+        set({
+          adapter: previousAdapter,
+          status: previousStatus,
+          isPreloading: false,
+          loadingStage: '',
+        });
+        throw err;
+      }
+
+      // On boot-time custom project restore failure, fall back to vaultx cleanly.
       if (customPath || requestedAdapter === 'java') {
         console.warn('[cortex] Custom project failed to load. Falling back to vaultx with honest notice.');
         persistWorld({ adapter: 'vaultx' });

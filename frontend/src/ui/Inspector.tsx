@@ -26,7 +26,14 @@ export const Inspector: React.FC = () => {
 
   // Active rendered node state for crossfade choreographies
   const [renderedNodeId, setRenderedNodeId] = useState<string | null>(selectedNodeId);
+  const [showAllOut, setShowAllOut] = useState(false);
+  const [showAllIn, setShowAllIn] = useState(false);
   const prevRenderedIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    setShowAllOut(false);
+    setShowAllIn(false);
+  }, [renderedNodeId]);
 
   // Handle crossfade on node swap or initial mount
   useEffect(() => {
@@ -94,9 +101,9 @@ export const Inspector: React.FC = () => {
   const selectedHue = getStratumColor(selectedStratum);
 
   // Outgoing (DEPENDS ON) and Incoming (DEPENDED ON BY) edges
-  const { outgoing, incoming } = useMemo(() => {
+  const { outgoing, totalOutgoing, incoming, totalIncoming } = useMemo(() => {
     if (!renderedNodeId) {
-      return { outgoing: [], incoming: [] };
+      return { outgoing: [], totalOutgoing: 0, incoming: [], totalIncoming: 0 };
     }
 
     const outList = [];
@@ -112,10 +119,12 @@ export const Inspector: React.FC = () => {
     }
 
     return {
-      outgoing: outList.slice(0, 10),
-      incoming: inList.slice(0, 10),
+      outgoing: showAllOut ? outList : outList.slice(0, 10),
+      totalOutgoing: outList.length,
+      incoming: showAllIn ? inList : inList.slice(0, 10),
+      totalIncoming: inList.length,
     };
-  }, [renderedNodeId, edges]);
+  }, [renderedNodeId, edges, showAllOut, showAllIn]);
 
   const nodeDegree = selectedNode
     ? degrees.get(selectedNode.id) || { inDegree: 0, outDegree: 0, total: 0 }
@@ -137,12 +146,12 @@ export const Inspector: React.FC = () => {
       variant="drawer-right"
       isOpen={isOpen}
       onClose={() => setSelectedNodeId(null)}
-      className="overflow-y-auto"
+      className="flex flex-col overflow-hidden"
       escPriority={30}
     >
       {selectedNode && (
-        <div ref={contentRef} className="text-ink">
-          {/* Section 1: Header row */}
+        <div ref={contentRef} className="text-ink flex flex-col flex-1 min-h-0">
+          {/* Section 1: Pinned Header row */}
           <PanelHeader
             title={selectedNode.entityName}
             titleClassName="font-sans text-[13px] text-ink font-semibold tracking-tight truncate"
@@ -157,7 +166,7 @@ export const Inspector: React.FC = () => {
             closeTitle="Close inspector"
           />
 
-          <div className="p-3 space-y-2.5">
+          <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
             {/* Entity ID Subtitle */}
             <div className="font-mono text-[11px] text-muted break-all -mt-1 pb-1 border-b border-hairline/60">
               {selectedNode.entityId}
@@ -179,8 +188,8 @@ export const Inspector: React.FC = () => {
               />
               <PanelActionButton
                 icon={<Zap className="w-3.5 h-3.5 text-accent" />}
-                label="run reverse deps"
-                onClick={() => runReverseDeps(selectedNode.id)}
+                label="run dependencies"
+                onClick={() => runReverseDeps(selectedNode.id, 'reverse')}
               />
               <PanelActionButton
                 icon={<Activity className="w-3.5 h-3.5 text-failure" />}
@@ -224,94 +233,106 @@ export const Inspector: React.FC = () => {
           {/* Section 5: DEPENDS ON section (Outgoing) */}
           <div className="inspector-section">
             <div className="font-mono text-[10px] tracking-[0.18em] text-faint uppercase mb-1.5">
-              depends on · {outgoing.length}
+              depends on · {totalOutgoing}
             </div>
-            {outgoing.length === 0 ? (
+            {totalOutgoing === 0 ? (
               <div className="font-mono text-[11px] text-muted italic">none</div>
             ) : (
-              <ul className="space-y-1">
-                {outgoing.map((edge, idx) => {
-                  const target = nodeMap.get(edge.targetId);
-                  const targetName = target?.entityName || edge.targetId;
-                  const targetStratum = target ? (nodeStrata.get(target.id) ?? 6) : 6;
-                  const targetHue = getStratumColor(targetStratum);
-                  const conf = edge.confidence !== undefined ? edge.confidence : 1.0;
-                  const confStr = conf.toFixed(2);
-                  const relType = (edge.relationshipType || 'depends_on').toLowerCase();
+              <>
+                <ul className="space-y-1">
+                  {outgoing.map((edge, idx) => {
+                    const target = nodeMap.get(edge.targetId);
+                    const targetName = target?.entityName || edge.targetId;
+                    const targetStratum = target ? (nodeStrata.get(target.id) ?? 6) : 6;
+                    const targetHue = getStratumColor(targetStratum);
+                    const conf = edge.confidence !== undefined ? edge.confidence : 1.0;
+                    const confStr = conf.toFixed(2);
+                    const relType = (edge.relationshipType || 'depends_on').toLowerCase();
 
-                  return (
-                    <li key={edge.id || `${edge.sourceId}-${edge.targetId}-${idx}`}>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedNodeId(edge.targetId)}
-                        className="w-full text-left px-2 py-1.5 bg-surface2/40 hover:bg-surface2 border border-transparent hover:border-hairline transition-colors cursor-pointer block group rounded-[2px]"
-                      >
-                        <div className="flex items-baseline justify-between gap-2">
-                          <div className="flex items-center gap-1.5 truncate">
-                            <span
-                              className="w-1.5 h-1.5 rounded-full inline-block shrink-0"
-                              style={{ backgroundColor: targetHue }}
-                            />
-                            <span className="font-sans text-[13px] text-ink font-semibold truncate group-hover:text-ink">
-                              {targetName}
+                    return (
+                      <li key={edge.id || `${edge.sourceId}-${edge.targetId}-${idx}`}>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedNodeId(edge.targetId)}
+                          className="w-full text-left px-2 py-1.5 bg-surface2/40 hover:bg-surface2 border border-transparent hover:border-hairline transition-colors cursor-pointer block group rounded-[2px]"
+                        >
+                          <div className="flex items-baseline justify-between gap-2">
+                            <div className="flex items-center gap-1.5 truncate">
+                              <span
+                                className="w-1.5 h-1.5 rounded-full inline-block shrink-0"
+                                style={{ backgroundColor: targetHue }}
+                              />
+                              <span className="font-sans text-[13px] text-ink font-semibold truncate group-hover:text-ink">
+                                {targetName}
+                              </span>
+                            </div>
+                            <span className="font-mono text-[11px] text-muted shrink-0 text-right">
+                              {relType} · {confStr}
                             </span>
                           </div>
-                          <span className="font-mono text-[11px] text-muted shrink-0 text-right">
-                            {relType} · {confStr}
-                          </span>
-                        </div>
-                        {edge.evidenceRef && (
-                          <div className="font-mono text-[10px] text-faint truncate mt-0.5 pl-3">
-                            {edge.evidenceRef}
-                          </div>
-                        )}
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
+                          {edge.evidenceRef && (
+                            <div className="font-mono text-[10px] text-faint truncate mt-0.5 pl-3">
+                              {edge.evidenceRef}
+                            </div>
+                          )}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+                {totalOutgoing > 10 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllOut((prev) => !prev)}
+                    className="mt-1.5 font-mono text-[10px] text-accent hover:underline cursor-pointer"
+                  >
+                    {showAllOut ? 'show top 10' : `show all ${totalOutgoing} dependencies`}
+                  </button>
+                )}
+              </>
             )}
           </div>
 
           {/* Section 6: DEPENDED ON BY section (Incoming) */}
           <div className="inspector-section">
             <div className="font-mono text-[10px] tracking-[0.18em] text-faint uppercase mb-1.5">
-              depended on by · {incoming.length}
+              depended on by · {totalIncoming}
             </div>
-            {incoming.length === 0 ? (
+            {totalIncoming === 0 ? (
               <div className="font-mono text-[11px] text-muted italic">none</div>
             ) : (
-              <ul className="space-y-1">
-                {incoming.map((edge, idx) => {
-                  const source = nodeMap.get(edge.sourceId);
-                  const sourceName = source?.entityName || edge.sourceId;
-                  const sourceStratum = source ? (nodeStrata.get(source.id) ?? 6) : 6;
-                  const sourceHue = getStratumColor(sourceStratum);
-                  const conf = edge.confidence !== undefined ? edge.confidence : 1.0;
-                  const confStr = conf.toFixed(2);
-                  const relType = (edge.relationshipType || 'depends_on').toLowerCase();
+              <>
+                <ul className="space-y-1">
+                  {incoming.map((edge, idx) => {
+                    const source = nodeMap.get(edge.sourceId);
+                    const sourceName = source?.entityName || edge.sourceId;
+                    const sourceStratum = source ? (nodeStrata.get(source.id) ?? 6) : 6;
+                    const sourceHue = getStratumColor(sourceStratum);
+                    const conf = edge.confidence !== undefined ? edge.confidence : 1.0;
+                    const confStr = conf.toFixed(2);
+                    const relType = (edge.relationshipType || 'depends_on').toLowerCase();
 
-                  return (
-                    <li key={edge.id || `${edge.sourceId}-${edge.targetId}-${idx}`}>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedNodeId(edge.sourceId)}
-                        className="w-full text-left px-2 py-1.5 bg-surface2/40 hover:bg-surface2 border border-transparent hover:border-hairline transition-colors cursor-pointer block group rounded-[2px]"
-                      >
-                        <div className="flex items-baseline justify-between gap-2">
-                          <div className="flex items-center gap-1.5 truncate">
-                            <span
-                              className="w-1.5 h-1.5 rounded-full inline-block shrink-0"
-                              style={{ backgroundColor: sourceHue }}
-                            />
-                            <span className="font-sans text-[13px] text-ink font-semibold truncate group-hover:text-ink">
-                              {sourceName}
+                    return (
+                      <li key={edge.id || `${edge.sourceId}-${edge.targetId}-${idx}`}>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedNodeId(edge.sourceId)}
+                          className="w-full text-left px-2 py-1.5 bg-surface2/40 hover:bg-surface2 border border-transparent hover:border-hairline transition-colors cursor-pointer block group rounded-[2px]"
+                        >
+                          <div className="flex items-baseline justify-between gap-2">
+                            <div className="flex items-center gap-1.5 truncate">
+                              <span
+                                className="w-1.5 h-1.5 rounded-full inline-block shrink-0"
+                                style={{ backgroundColor: sourceHue }}
+                              />
+                              <span className="font-sans text-[13px] text-ink font-semibold truncate group-hover:text-ink">
+                                {sourceName}
+                              </span>
+                            </div>
+                            <span className="font-mono text-[11px] text-muted shrink-0 text-right">
+                              {relType} · {confStr}
                             </span>
                           </div>
-                          <span className="font-mono text-[11px] text-muted shrink-0 text-right">
-                            {relType} · {confStr}
-                          </span>
-                        </div>
                         {edge.evidenceRef && (
                           <div className="font-mono text-[10px] text-faint truncate mt-0.5 pl-3">
                             {edge.evidenceRef}
@@ -321,7 +342,17 @@ export const Inspector: React.FC = () => {
                     </li>
                   );
                 })}
-              </ul>
+                </ul>
+                {totalIncoming > 10 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllIn((prev) => !prev)}
+                    className="mt-1.5 font-mono text-[10px] text-accent hover:underline cursor-pointer"
+                  >
+                    {showAllIn ? 'show top 10' : `show all ${totalIncoming} dependents`}
+                  </button>
+                )}
+              </>
             )}
           </div>
           </div>

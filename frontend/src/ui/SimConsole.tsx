@@ -370,11 +370,11 @@ export const SimConsole: React.FC = () => {
               style={{ left: `${(currentScrubPos / (simEvents.length || 1)) * 100}%` }}
             />
 
-            {/* Hover preview tooltip */}
+            {/* Hover preview tooltip positioned below track so header bar controls are never covered */}
             {hoveredIndex !== null && (
               <div
-                className="absolute -top-7 -translate-x-1/2 px-1.5 py-0.5 bg-surface2 border border-hairline text-ink font-mono text-[9px] rounded-[2px] shadow-lg pointer-events-none whitespace-nowrap z-50"
-                style={{ left: `${(hoveredIndex / (simEvents.length - 1 || 1)) * 100}%` }}
+                className="fixed sm:absolute top-5 -translate-x-1/2 px-1.5 py-0.5 bg-surface2 border border-hairline text-ink font-mono text-[9px] rounded-[2px] shadow-lg pointer-events-none whitespace-nowrap z-50"
+                style={{ left: `${Math.max(12, Math.min(88, (hoveredIndex / (simEvents.length - 1 || 1)) * 100))}%` }}
               >
                 #{hoveredIndex + 1} · {simEvents[hoveredIndex]?.eventType?.replace(/_/g, ' ') || simEvents[hoveredIndex]?.type?.replace(/_/g, ' ') || 'EVENT'}
                 {simEvents[hoveredIndex]?.timestamp ? ` · ${new Date(simEvents[hoveredIndex].timestamp).toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' })}` : ''}
@@ -445,9 +445,28 @@ export const SimConsole: React.FC = () => {
                   </div>
                 )}
 
-                {simEvents.length === 0 && (
+                {simEvents.length === 0 && !simError && (
                   <div className="p-3 text-muted italic text-[11px]">
                     Waiting for reasoning stream events...
+                  </div>
+                )}
+
+                {simEvents.length === 0 && simError && (
+                  <div className="p-3 m-1 border border-failure/40 bg-failure/10 text-failure rounded-[2px] flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <span className="text-[11px] truncate">{simError}</span>
+                    </div>
+                    {simTargetId && (
+                      <button
+                        type="button"
+                        onClick={() => runSimulate(simTargetId)}
+                        className="shrink-0 flex items-center gap-1.5 px-2.5 py-1 bg-surface border border-failure/50 hover:bg-failure/20 text-failure font-mono text-[10px] uppercase tracking-[0.18em] transition-colors cursor-pointer rounded-[2px]"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>Retry</span>
+                      </button>
+                    )}
                   </div>
                 )}
 
@@ -571,7 +590,7 @@ export const SimConsole: React.FC = () => {
                         )}
                         {isFixpoint && (
                           <span className="text-ink font-medium">
-                            Fixpoint reached with {totalFacts} facts in {executionTime}ms
+                            Fixpoint reached with {totalFacts} facts in {executionTime}s
                           </span>
                         )}
                       </span>
@@ -721,7 +740,7 @@ export const SimConsole: React.FC = () => {
                       </div>
                       <div className="flex justify-between">
                         <span className="text-muted">Execution Time:</span>
-                        <span className="text-ink font-medium">{simStats.executionTime}ms</span>
+                        <span className="text-ink font-medium">{simStats.executionTime}s</span>
                       </div>
                       <div className="flex justify-between">
                         <span className="text-muted">Iterations:</span>

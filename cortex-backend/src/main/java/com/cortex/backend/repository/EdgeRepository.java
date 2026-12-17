@@ -18,7 +18,7 @@ public interface EdgeRepository extends JpaRepository<EdgeEntity, String> {
 
     List<EdgeEntity> findByRelationshipType(String relationshipType);
 
-    @Query("SELECT e FROM EdgeEntity e WHERE e.sourceId IN :nodeIds OR e.targetId IN :nodeIds")
+    @Query("SELECT e FROM EdgeEntity e WHERE e.sourceId IN :nodeIds AND e.targetId IN :nodeIds")
     List<EdgeEntity> findByNodeIds(@Param("nodeIds") List<String> nodeIds);
 
     Optional<EdgeEntity> findBySourceIdAndTargetIdAndRelationshipType(

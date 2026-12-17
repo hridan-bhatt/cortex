@@ -181,7 +181,7 @@ export const Preloader: React.FC = () => {
 
         {/* Bottom subtle bar */}
         <div className="font-mono text-[10px] text-faint tracking-[0.18em] flex items-center justify-between">
-          <div>cortex v1.0 · deterministic architectural layout</div>
+          <div>cortex v1.1 · deterministic architectural layout</div>
           {preloaderNotice && (
             <div className="text-ember lowercase font-mono tracking-normal text-[11px]">
               {preloaderNotice}

@@ -13,7 +13,6 @@ import com.cortex.backend.entity.ProvenanceEntity;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.util.*;
 import java.util.stream.Collectors;
@@ -40,14 +39,12 @@ public class ForwardChainingService {
         this.provRepo = provRepo;
     }
 
-    @Transactional
     public Map<String, Object> run(int maxIterations, String targetEntityId, String targetStatus) {
         return runWithListener(null, maxIterations, targetEntityId, targetStatus, null);
     }
 
     private final Object executionLock = new Object();
 
-    @Transactional
     public Map<String, Object> runWithListener(String simulationId, int maxIterations,
                                               String targetEntityId, String targetStatus,
                                               ReasoningEventListener listener) {
@@ -57,10 +54,16 @@ public class ForwardChainingService {
             int convergedIteration = 0;
 
             try {
-                provRepo.deleteAll();
-                factRepo.deleteAll(factRepo.findAll().stream()
-                        .filter(f -> Boolean.TRUE.equals(f.getInferred()) || (f.getSourceData() != null && f.getSourceData().startsWith("user_query:")))
-                        .toList());
+                // Wipe stale derived/query state in committed batches before reading facts so live streaming provenance
+                // stays readable via /evidence/{factId} and concurrent runs do not race outside the execution lock.
+                provRepo.deleteAllInBatch();
+                List<FactEntity> staleFacts = factRepo.findAll().stream()
+                        .filter(f -> Boolean.TRUE.equals(f.getInferred())
+                                || (f.getSourceData() != null && f.getSourceData().startsWith("user_query:")))
+                        .toList();
+                if (!staleFacts.isEmpty()) {
+                    factRepo.deleteAllInBatch(staleFacts);
+                }
 
             if (listener != null) {
                 listener.onEvent(new com.cortex.backend.dto.ReasonDtos.ReasoningEventDto.Builder()
@@ -108,12 +111,17 @@ public class ForwardChainingService {
                             .inferred(false)
                             .message("Target failure asserted: " + targetEntityId + " as " + targetStatus)
                             .build());
-                    pause(150);
+                    pause(40);
                 }
             }
 
-            // Loads all the rules in order
+            // Loads all the rules and immutable graph snapshot once per run
             List<RuleEntity> rules = ruleRepo.findAllByOrderByFiringOrderAsc();
+            Map<String, NodeEntity> nodesById = nodeRepo.findAll().stream()
+                    .collect(Collectors.toMap(NodeEntity::getId, n -> n));
+            Map<String, NodeEntity> nodesByEntityId = nodesById.values().stream()
+                    .collect(Collectors.toMap(NodeEntity::getEntityId, n -> n, (a, b) -> a));
+            List<EdgeEntity> edges = edgeRepo.findAll();
 
             // Does the forward chaining
             for (int iter = 0; iter < maxIterations; iter++) {
@@ -128,7 +136,7 @@ public class ForwardChainingService {
                 }
 
                 int newFactsAsserted = 0;
-                List<FactEntity> existingFacts = factRepo.findAll();
+                List<FactEntity> existingFacts = new ArrayList<>(factRepo.findAll());
 
                 for (RuleEntity rule : rules) {
                     if (listener != null) {
@@ -140,10 +148,11 @@ public class ForwardChainingService {
                                 .ruleName(rule.getRuleName())
                                 .message("Evaluating rule: " + rule.getRuleName())
                                 .build());
-                        pause(60);
+                        pause(20);
                     }
 
-                    List<Map<String, Object>> candidates = evaluateRule(rule);
+                    List<Map<String, Object>> candidates = evaluateRule(rule, nodesById, nodesByEntityId, edges, existingFacts);
+                    int factPauseMs = listener != null ? Math.max(4, Math.min(25, 900 / Math.max(1, candidates.size()))) : 0;
                     for (Map<String, Object> cand : candidates) {
                         if (!isDuplicateFact(cand, existingFacts)) {
                             // Adds new fact
@@ -177,12 +186,24 @@ public class ForwardChainingService {
                                         .assertedFactId(newFact.getId())
                                         .message("Rule fired: " + rule.getRuleName())
                                         .build());
-                                pause(80);
+                                pause(Math.max(4, factPauseMs / 2));
 
                                 String entId = factData != null ? (String) factData.get("entity_id") : null;
+                                if (entId == null && factData != null) {
+                                    entId = (String) factData.get("source_entity_id");
+                                }
+                                if (entId == null && factData != null) {
+                                    entId = (String) factData.get("entity_a");
+                                }
                                 String entName = factData != null ? (String) factData.get("entity_name") : null;
                                 String stat = factData != null ? (String) factData.get("status") : null;
+                                if (stat == null && factData != null && factData.get("severity") != null) {
+                                    stat = "CONFLICT (" + factData.get("severity") + ")";
+                                } else if (stat == null) {
+                                    stat = newFact.getFactType();
+                                }
 
+                                String displayLabel = entName != null ? entName : (entId != null ? entId : newFact.getId());
                                 listener.onEvent(new com.cortex.backend.dto.ReasonDtos.ReasoningEventDto.Builder()
                                         .simulationId(simulationId)
                                         .eventType("FACT_ASSERTED")
@@ -190,13 +211,13 @@ public class ForwardChainingService {
                                         .factId(newFact.getId())
                                         .factType(newFact.getFactType())
                                         .entityId(entId)
-                                        .entityName(entName != null ? entName : entId)
+                                        .entityName(displayLabel)
                                         .status(stat)
                                         .inferred(true)
                                         .ruleId(rule.getId())
-                                        .message("Fact asserted: " + (entName != null ? entName : (entId != null ? entId : newFact.getId())) + " = " + stat)
+                                        .message("Fact asserted: " + displayLabel + " = " + stat)
                                         .build());
-                                pause(100);
+                                pause(factPauseMs);
                             }
 
                             // Creates provenance entry
@@ -219,7 +240,7 @@ public class ForwardChainingService {
                                         .ruleId(rule.getId())
                                         .message("Provenance recorded for fact: " + newFact.getId())
                                         .build());
-                                pause(60);
+                                pause(Math.max(2, factPauseMs / 3));
                             }
 
                             // Updates existing facts so that instant dupes cant get created
@@ -237,7 +258,7 @@ public class ForwardChainingService {
                             .newFacts(newFactsAsserted)
                             .message("Iteration " + convergedIteration + " completed with " + newFactsAsserted + " new fact(s)")
                             .build());
-                    pause(120);
+                    pause(30);
                 }
 
                 if (newFactsAsserted == 0) {
@@ -292,16 +313,14 @@ public class ForwardChainingService {
 
     // Does the evaluation of rules......for a relationship
 
-    private List<Map<String, Object>> evaluateRule(RuleEntity rule) {
+    private List<Map<String, Object>> evaluateRule(
+            RuleEntity rule,
+            Map<String, NodeEntity> nodesById,
+            Map<String, NodeEntity> nodesByEntityId,
+            List<EdgeEntity> edges,
+            List<FactEntity> facts) {
         List<Map<String, Object>> candidates = new ArrayList<>();
         String ruleId = rule.getId();
-
-        Map<String, NodeEntity> nodesById = nodeRepo.findAll().stream()
-                .collect(Collectors.toMap(NodeEntity::getId, n -> n));
-        Map<String, NodeEntity> nodesByEntityId = nodesById.values().stream()
-                .collect(Collectors.toMap(NodeEntity::getEntityId, n -> n, (a, b) -> a));
-        List<EdgeEntity> edges = edgeRepo.findAll();
-        List<FactEntity> facts = factRepo.findAll();
 
         switch (ruleId) {
             case "rule_dependency_impact" -> candidates.addAll(
@@ -405,6 +424,9 @@ public class ForwardChainingService {
                             candidates.add(buildCandidate(
                                     "TRANSITIVE_DEPENDENCY",
                                     Map.of(
+                                            "entity_id", sNode.getEntityId(),
+                                            "entity_name", orEmpty(sNode.getEntityName()) + " -> " + orEmpty(tNode.getEntityName()),
+                                            "status", "TRANSITIVE",
                                             "source_entity_id", sNode.getEntityId(),
                                             "target_entity_id", tNode.getEntityId(),
                                             "via_entity_id", midNode.getEntityId(),

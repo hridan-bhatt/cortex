@@ -37,6 +37,9 @@ export function useTour() {
     st.setTourActive(false);
     st.setTourStep(0, null, null);
     st.setRulesDrawerOpen(false);
+    st.clearFlyToTarget();
+    st.setPingNodeId(null);
+    st.clearBracketTarget();
     st.resetAllQueryModes();
 
     if (preTourStateRef.current) {
@@ -179,10 +182,18 @@ export function useTour() {
     tl.call(async () => {
       console.log('[tour] Beat 5 Cycles');
       const s = useCortexStore.getState();
-      const cycleCaption = `${adapter.toLowerCase()} has zero cycles — verified`;
-      s.setTourStep(5, '05 · cycles', cycleCaption);
+      s.setTourStep(5, '05 · cycles', `checking circular dependencies in ${adapter.toLowerCase()}…`);
       try {
         await runCycles();
+        const latest = useCortexStore.getState();
+        const total = latest.cyclesData?.totalCycles ?? latest.cyclesData?.circularDependencies?.length ?? 0;
+        latest.setTourStep(
+          5,
+          '05 · cycles',
+          total > 0
+            ? `${adapter.toLowerCase()} has ${total} circular dependency group(s)`
+            : `${adapter.toLowerCase()} has zero cycles — verified`
+        );
       } catch (err) {
         console.warn('[tour] Beat 5 cycles failed gracefully:', err);
       }

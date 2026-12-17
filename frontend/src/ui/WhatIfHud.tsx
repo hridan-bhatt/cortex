@@ -134,7 +134,6 @@ export const WhatIfHud: React.FC = () => {
 
   const targetNode = nodes.find((n) => n.id === whatIfTargetId || n.id === whatIfData.target?.id);
   const targetName = targetNode?.entityName || whatIfData.target?.entityName || 'Entity';
-  const headerText = `what-if — ${targetName}`;
 
   // Build type breakdown list
   const typeCounts: { type: string; count: number }[] = [];
@@ -164,14 +163,8 @@ export const WhatIfHud: React.FC = () => {
       <PanelHeader
         title={
           <div ref={headerRef} className="flex items-center min-w-0">
-            {headerText.split('').map((char, i) => (
-              <span
-                key={i}
-                className={`header-letter ${i >= 10 ? 'text-ink font-medium' : 'text-muted'}`}
-              >
-                {char}
-              </span>
-            ))}
+            <span className="header-letter text-muted whitespace-pre shrink-0">what-if — </span>
+            <span className="header-letter text-ink font-medium truncate">{targetName}</span>
           </div>
         }
         onClose={handleClose}
@@ -201,7 +194,7 @@ export const WhatIfHud: React.FC = () => {
                 const widthPct = Math.round((item.count / maxTypeCount) * 100);
 
                 return (
-                  <div key={item.type} className="flex items-center gap-2 text-[10px] font-mono">
+                  <div key={item.type} className="hud-row flex items-center gap-2 text-[10px] font-mono">
                     <span className="w-20 truncate text-muted lowercase">{item.type.toLowerCase()}</span>
                     <div className="flex-1 h-1.5 bg-surface2 relative overflow-hidden rounded-[2px]">
                       <div

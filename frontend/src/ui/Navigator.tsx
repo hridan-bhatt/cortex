@@ -6,6 +6,20 @@ import { getStratumColor, formatStratumLabel } from '../domain/strata';
 import { fetchCircularDependencies } from '../api/client';
 import { registerEscHandler, unregisterEscHandler } from './PanelShell';
 
+const cycleCountCache = new Map<string, Promise<number>>();
+function fetchCycleCountOnce(cacheKey: string): Promise<number> {
+  const existing = cycleCountCache.get(cacheKey);
+  if (existing) return existing;
+  const promise = fetchCircularDependencies()
+    .then((res) => res.totalCycles ?? res.circularDependencies?.length ?? 0)
+    .catch((err) => {
+      cycleCountCache.delete(cacheKey);
+      throw err;
+    });
+  cycleCountCache.set(cacheKey, promise);
+  return promise;
+}
+
 export const Navigator: React.FC = () => {
   const mode = useCortexStore((state) => state.mode);
   const isNavigatorOpen = useCortexStore((state) => state.isNavigatorOpen);
@@ -16,6 +30,7 @@ export const Navigator: React.FC = () => {
   const strataMeta = useCortexStore((state) => state.strataMeta);
   const soloStrata = useCortexStore((state) => state.soloStrata);
   const toggleSoloStratum = useCortexStore((state) => state.toggleSoloStratum);
+  const clearSoloStrata = useCortexStore((state) => state.clearSoloStrata);
   const setHoveredStratumIndex = useCortexStore((state) => state.setHoveredStratumIndex);
   const triggerFlyTo = useCortexStore((state) => state.triggerFlyTo);
   const setPingNodeId = useCortexStore((state) => state.setPingNodeId);
@@ -36,13 +51,14 @@ export const Navigator: React.FC = () => {
     return () => unregisterEscHandler('cortex-navigator');
   }, [isNavigatorOpen, setNavigatorOpen]);
 
-  // Fetch circular dependencies on load or adapter switch
+  // Fetch circular dependencies once per loaded graph snapshot
   useEffect(() => {
+    if (nodes.length === 0) return;
     let active = true;
-    fetchCircularDependencies()
-      .then((res) => {
+    const key = `${adapter}:${nodes.length}:${edges.length}`;
+    fetchCycleCountOnce(key)
+      .then((total) => {
         if (!active) return;
-        const total = res.totalCycles ?? res.circularDependencies?.length ?? 0;
         setCycleCount(total);
       })
       .catch((err) => {
@@ -53,7 +69,7 @@ export const Navigator: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [adapter, nodes.length]);
+  }, [adapter, nodes.length, edges.length]);
 
   // F1 · Deepest blast radius (max inDegree / dependents)
   const deepestBlastNode = useMemo(() => {
@@ -223,7 +239,7 @@ export const Navigator: React.FC = () => {
   return (
     <aside
       ref={panelRef}
-      className={`fixed top-10 left-14 bottom-6 w-60 bg-surface border-r border-hairline z-20 flex flex-col select-none overflow-hidden shadow-xl rounded-none ${
+      className={`fixed top-10 left-14 bottom-6 w-[272px] bg-surface border-r border-hairline z-20 flex flex-col select-none overflow-hidden shadow-xl rounded-none ${
         isNavigatorOpen ? 'pointer-events-auto' : 'pointer-events-none'
       }`}
       style={{
@@ -235,15 +251,15 @@ export const Navigator: React.FC = () => {
       aria-label="Structure Navigator"
     >
       {/* 1. Header (leclerc uppercase/lowercase hierarchy) */}
-      <div className="px-3 py-2 border-b border-hairline flex items-center justify-between shrink-0">
-        <div className="flex items-center gap-1.5">
+      <div className="px-3 py-2 border-b border-hairline flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           <Layers className="w-3.5 h-3.5 text-muted" strokeWidth={1.5} />
           <span className="font-mono text-[10px] text-muted tracking-[0.18em] uppercase font-medium">
             structure
           </span>
         </div>
-        <span className="font-mono text-[10px] text-faint">
-          {nodes.length} nodes · {edges.length} edges
+        <span className="font-mono text-[10px] text-faint whitespace-nowrap">
+          {nodes.length} · {edges.length}
         </span>
       </div>
 
@@ -270,14 +286,14 @@ export const Navigator: React.FC = () => {
                 className="nav-stagger-item w-full px-2 py-1 rounded-[2px] flex items-center justify-between text-left hover:bg-surface2/80 transition-colors cursor-pointer group"
                 title={`blast radius — ${deepestBlastNode.node.entityName} · ${deepestBlastNode.count} dependents`}
               >
-                <div className="flex items-center gap-2 min-w-0 pr-1">
+                <div className="flex items-center gap-2 min-w-0 flex-1 pr-1">
                   <span
                     className="w-1.5 h-1.5 rounded-full shrink-0"
                     style={{
                       backgroundColor: getStratumColor(nodeStrata.get(deepestBlastNode.node.id) ?? 6),
                     }}
                   />
-                  <span className="font-sans text-[13px] text-ink font-medium truncate max-w-[125px]">
+                  <span className="font-sans text-[13px] text-ink font-medium truncate">
                     blast radius — {deepestBlastNode.node.entityName}
                   </span>
                 </div>
@@ -296,14 +312,14 @@ export const Navigator: React.FC = () => {
                 className="nav-stagger-item w-full px-2 py-1 rounded-[2px] flex items-center justify-between text-left hover:bg-surface2/80 transition-colors cursor-pointer group"
                 title={`coupling — ${highestCoupledNode.node.entityName} · ${highestCoupledNode.count} dependencies`}
               >
-                <div className="flex items-center gap-2 min-w-0 pr-1">
+                <div className="flex items-center gap-2 min-w-0 flex-1 pr-1">
                   <span
                     className="w-1.5 h-1.5 rounded-full shrink-0"
                     style={{
                       backgroundColor: getStratumColor(nodeStrata.get(highestCoupledNode.node.id) ?? 6),
                     }}
                   />
-                  <span className="font-sans text-[13px] text-ink font-medium truncate max-w-[125px]">
+                  <span className="font-sans text-[13px] text-ink font-medium truncate">
                     coupling — {highestCoupledNode.node.entityName}
                   </span>
                 </div>
@@ -334,14 +350,14 @@ export const Navigator: React.FC = () => {
                     : 'acyclic — no circular dependencies'
                 }
               >
-                <div className="flex items-center gap-2 min-w-0 pr-1">
+                <div className="flex items-center gap-2 min-w-0 flex-1 pr-1">
                   {cycleCount > 0 ? (
                     <AlertCircle className="w-3.5 h-3.5 text-failure shrink-0" />
                   ) : (
                     <Check className="w-3.5 h-3.5 text-stratum3 shrink-0" />
                   )}
                   <span
-                    className={`font-sans text-[13px] truncate max-w-[135px] ${
+                    className={`font-sans text-[13px] truncate ${
                       cycleCount > 0 ? 'text-failure font-medium' : 'text-ink'
                     }`}
                   >
@@ -369,9 +385,9 @@ export const Navigator: React.FC = () => {
                 className="nav-stagger-item w-full px-2 py-1 rounded-[2px] flex items-center justify-between text-left hover:bg-surface2/80 transition-colors"
                 title={`orphans — ${orphanCount} entities with no connections`}
               >
-                <div className="flex items-center gap-2 min-w-0 pr-1">
+                <div className="flex items-center gap-2 min-w-0 flex-1 pr-1">
                   <span className="w-1.5 h-1.5 rounded-full shrink-0 bg-muted/40" />
-                  <span className="font-sans text-[13px] text-ink truncate max-w-[125px]">
+                  <span className="font-sans text-[13px] text-ink truncate">
                     orphans — {orphanCount} entities
                   </span>
                 </div>
@@ -388,9 +404,9 @@ export const Navigator: React.FC = () => {
                 className="nav-stagger-item w-full px-2 py-1 rounded-[2px] flex items-center justify-between text-left hover:bg-surface2/80 transition-colors"
                 title={`edge confidence — ${meanEdgeConfidence} mean`}
               >
-                <div className="flex items-center gap-2 min-w-0 pr-1">
+                <div className="flex items-center gap-2 min-w-0 flex-1 pr-1">
                   <span className="w-1.5 h-1.5 rounded-full shrink-0 bg-stratum1" />
-                  <span className="font-sans text-[13px] text-ink truncate max-w-[125px]">
+                  <span className="font-sans text-[13px] text-ink truncate">
                     edge confidence
                   </span>
                 </div>
@@ -430,12 +446,12 @@ export const Navigator: React.FC = () => {
                   className="nav-stagger-item w-full px-2 py-1 rounded-[2px] flex items-center justify-between text-left hover:bg-surface2/80 transition-colors cursor-pointer group"
                   title={`${hub.entityName} (${statText})`}
                 >
-                  <div className="flex items-center gap-2 min-w-0 pr-1">
+                  <div className="flex items-center gap-2 min-w-0 flex-1 pr-1">
                     <span
                       className="w-1.5 h-1.5 rounded-full shrink-0"
                       style={{ backgroundColor: hue }}
                     />
-                    <span className="font-sans text-[13px] text-ink font-semibold truncate max-w-[125px]">
+                    <span className="font-sans text-[13px] text-ink font-semibold truncate">
                       {hub.entityName}
                     </span>
                   </div>
@@ -454,9 +470,21 @@ export const Navigator: React.FC = () => {
             <span className="font-mono text-[10px] text-muted tracking-[0.18em] uppercase font-medium">
               layers
             </span>
-            <span className="font-mono text-[10px] text-faint uppercase">
-              strata · filter
-            </span>
+            <div className="flex items-center gap-2">
+              {hasSolo && (
+                <button
+                  type="button"
+                  onClick={() => clearSoloStrata()}
+                  className="font-mono text-[10px] text-accent hover:underline lowercase cursor-pointer"
+                  title="Clear active layer filter"
+                >
+                  reset
+                </button>
+              )}
+              <span className="font-mono text-[10px] text-faint uppercase">
+                strata · filter
+              </span>
+            </div>
           </div>
 
           <div className="space-y-0.5 px-1.5">

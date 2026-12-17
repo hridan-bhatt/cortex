@@ -98,8 +98,11 @@ export interface DependentItemDto {
   metadata?: Record<string, any>;
 }
 
+export type DependencyDirection = 'reverse' | 'forward';
+
 export interface ReverseDependencyResponse {
   entity: PathNodeDto;
+  direction?: DependencyDirection;
   directDependents: number;
   indirectDependents: number;
   totalDependents: number;

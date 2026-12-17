@@ -168,7 +168,7 @@ public class HospitalAdapter implements DomainAdapter {
             events.add(Map.of(
                 "type", "PRESCRIPTION",
                 "entity_id", rx.get("patient_id"),
-                "timestamp", "2026-07-31T00:00:00Z",
+                "timestamp", java.time.Instant.now().toString(),
                 "source", "hospital_emr:" + rxId,
                 "details", Map.of(
                     "patient_id", rx.get("patient_id"),

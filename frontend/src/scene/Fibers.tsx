@@ -32,10 +32,6 @@ interface EdgeVertexRange {
   confidence: number;
 }
 
-// Precomputed static stratum colors for Fibers (zero allocation in useFrame)
-const STRATUM_COLORS_NIGHT: THREE.Color[] = Array.from({ length: 8 }, (_, i) => new THREE.Color(getStratumColor(i, undefined, 'night')));
-const STRATUM_COLORS_PAPER: THREE.Color[] = Array.from({ length: 8 }, (_, i) => new THREE.Color(getStratumColor(i, undefined, 'paper')));
-
 // Global hook / event channel for triggering fiber pulses during impact playback
 export type FiberPulseTrigger = (targetNodeId: string, timestamp: number) => void;
 export let triggerGlobalFiberPulse: FiberPulseTrigger = () => {};
@@ -46,8 +42,17 @@ export let triggerGlobalHopPulse: HopPulseTrigger = () => {};
 export const Fibers: React.FC = () => {
   const { camera, gl } = useThree();
   const mode = useCortexStore((state) => state.mode);
-  const theme = useCortexStore.getState().theme;
+  const theme = useCortexStore((state) => state.theme);
   const adapter = useCortexStore((state) => state.adapter);
+
+  const stratumColorsNight = useMemo(
+    () => Array.from({ length: 8 }, (_, i) => new THREE.Color(getStratumColor(i, adapter, 'night'))),
+    [adapter]
+  );
+  const stratumColorsPaper = useMemo(
+    () => Array.from({ length: 8 }, (_, i) => new THREE.Color(getStratumColor(i, adapter, 'paper'))),
+    [adapter]
+  );
   const edges = useCortexStore((state) => state.edges);
   const nodes = useCortexStore((state) => state.nodes);
   const positions = useCortexStore((state) => state.positions);
@@ -160,7 +165,16 @@ export const Fibers: React.FC = () => {
   const fiberRaycaster = useRef(new THREE.Raycaster());
   const pointerNDC = useRef(new THREE.Vector2());
   const isThrottledRef = useRef(false);
-  const frameCountRef = useRef(0);
+  const lastRaycastTsRef = useRef(0);
+  const canvasRectRef = useRef<DOMRect | null>(null);
+
+  const nodeByIdMap = useMemo(() => {
+    const map = new Map<string, (typeof nodes)[number]>();
+    for (const n of nodes) {
+      map.set(n.id, n);
+    }
+    return map;
+  }, [nodes]);
 
   // Buffers for CPU color and glow lerping
   const currentColorsRef = useRef<Float32Array>(new Float32Array(0));
@@ -193,7 +207,7 @@ export const Fibers: React.FC = () => {
 
       const isPaper = nextTheme === 'paper';
       const activeBg = isPaper ? PAPER_BG : NIGHT_BG;
-      const stratumColors = isPaper ? STRATUM_COLORS_PAPER : STRATUM_COLORS_NIGHT;
+      const stratumColors = isPaper ? stratumColorsPaper : stratumColorsNight;
       const restMix = useCortexStore.getState().complexityMode === 'min' ? 0.90 : (isPaper ? 0.30 : 0.62);
 
       for (let i = 0; i < rangesRef.current.length; i++) {
@@ -226,7 +240,7 @@ export const Fibers: React.FC = () => {
       delete (window as any).__cortex_fiber_theme_uniform;
       delete (window as any).__cortex_update_fibers_theme;
     };
-  }, [uThemeUniform]);
+  }, [uThemeUniform, stratumColorsNight, stratumColorsPaper]);
 
   // Custom standard material with shader injection
   const fiberMaterial = useMemo(() => {
@@ -237,6 +251,9 @@ export const Fibers: React.FC = () => {
       emissive: new THREE.Color(0xffffff),
       emissiveIntensity: 0,
       fog: false,
+      polygonOffset: true,
+      polygonOffsetFactor: 1.0,
+      polygonOffsetUnits: 1.0,
     });
 
     mat.onBeforeCompile = (shader) => {
@@ -387,8 +404,9 @@ export const Fibers: React.FC = () => {
       const srcStratum = nodeStrata.get(edge.sourceId) ?? 6;
       const tgtStratum = nodeStrata.get(edge.targetId) ?? 6;
       const activeBg = theme === 'paper' ? PAPER_BG : NIGHT_BG;
-      const srcHue = (theme === 'paper' ? STRATUM_COLORS_PAPER : STRATUM_COLORS_NIGHT)[srcStratum] || NIGHT_BG;
-      const tgtHue = (theme === 'paper' ? STRATUM_COLORS_PAPER : STRATUM_COLORS_NIGHT)[tgtStratum] || NIGHT_BG;
+      const activeStratumCols = theme === 'paper' ? stratumColorsPaper : stratumColorsNight;
+      const srcHue = activeStratumCols[srcStratum] || activeBg;
+      const tgtHue = activeStratumCols[tgtStratum] || activeBg;
 
       ranges.push({
         start: currentVertex,
@@ -547,39 +565,57 @@ export const Fibers: React.FC = () => {
     const el = gl.domElement;
     if (!el) return;
 
+    const refreshRect = () => {
+      canvasRectRef.current = el.getBoundingClientRect();
+    };
+    refreshRect();
+    window.addEventListener('resize', refreshRect);
+
     const handlePointerMove = (e: PointerEvent) => {
       // 1. Guard: only in instrument mode
-      if (useCortexStore.getState().mode !== 'instrument') {
-        if (useCortexStore.getState().hoveredFiber) {
+      const st = useCortexStore.getState();
+      if (st.mode !== 'instrument') {
+        if (st.hoveredFiber) {
           setHoveredFiber(null);
         }
         return;
       }
 
       // 2. Guard: Node hover MUST win when both are under cursor.
-      // If hoveredNodeId is active, clear hoveredFiber and do not raycast fibers.
-      if (useCortexStore.getState().hoveredNodeId) {
-        if (useCortexStore.getState().hoveredFiber) {
+      if (st.hoveredNodeId) {
+        if (st.hoveredFiber) {
           setHoveredFiber(null);
         }
         return;
       }
 
-      // Frame skipping throttle if raycasting exceeded 1.5ms
-      if (isThrottledRef.current) {
-        frameCountRef.current++;
-        if (frameCountRef.current % 2 !== 0) return;
+      const now = performance.now();
+      const minInterval = isThrottledRef.current ? 40 : 20;
+      if (now - lastRaycastTsRef.current < minInterval) {
+        return;
       }
+      lastRaycastTsRef.current = now;
 
       const mesh = meshRef.current;
       if (!mesh || !mesh.geometry) return;
 
-      const rect = el.getBoundingClientRect();
+      const rect = canvasRectRef.current || el.getBoundingClientRect();
+      canvasRectRef.current = rect;
+      if (rect.width === 0 || rect.height === 0) return;
+
       pointerNDC.current.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       pointerNDC.current.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
 
-      const t0 = performance.now();
       fiberRaycaster.current.setFromCamera(pointerNDC.current, camera);
+      const bSphere = mesh.geometry.boundingSphere;
+      if (bSphere && !fiberRaycaster.current.ray.intersectsSphere(bSphere)) {
+        if (st.hoveredFiber) {
+          setHoveredFiber(null);
+        }
+        return;
+      }
+
+      const t0 = performance.now();
       const intersects = fiberRaycaster.current.intersectObject(mesh, false);
       const elapsed = performance.now() - t0;
 
@@ -596,15 +632,15 @@ export const Fibers: React.FC = () => {
           const edgeIdx = map[faceIdx];
           const edge = edges[edgeIdx];
           if (edge) {
-            const currentHovered = useCortexStore.getState().hoveredFiber;
+            const currentHovered = st.hoveredFiber;
             if (
               !currentHovered ||
               currentHovered.edgeIndex !== edgeIdx ||
               Math.abs(currentHovered.clientX - e.clientX) > 4 ||
               Math.abs(currentHovered.clientY - e.clientY) > 4
             ) {
-              const srcNode = nodes.find((n) => n.id === edge.sourceId);
-              const tgtNode = nodes.find((n) => n.id === edge.targetId);
+              const srcNode = nodeByIdMap.get(edge.sourceId);
+              const tgtNode = nodeByIdMap.get(edge.targetId);
               setHoveredFiber({
                 edge,
                 sourceName: srcNode?.entityName || edge.sourceId,
@@ -619,7 +655,7 @@ export const Fibers: React.FC = () => {
         }
       }
 
-      if (useCortexStore.getState().hoveredFiber) {
+      if (st.hoveredFiber) {
         setHoveredFiber(null);
       }
     };
@@ -630,14 +666,15 @@ export const Fibers: React.FC = () => {
       }
     };
 
-    el.addEventListener('pointermove', handlePointerMove);
+    el.addEventListener('pointermove', handlePointerMove, { passive: true });
     el.addEventListener('pointerleave', handlePointerLeave);
 
     return () => {
+      window.removeEventListener('resize', refreshRect);
       el.removeEventListener('pointermove', handlePointerMove);
       el.removeEventListener('pointerleave', handlePointerLeave);
     };
-  }, [camera, edges, gl.domElement, nodes, setHoveredFiber]);
+  }, [camera, edges, gl.domElement, nodeByIdMap, setHoveredFiber]);
 
   const complexityMode = useCortexStore((state) => state.complexityMode);
 
@@ -838,7 +875,7 @@ export const Fibers: React.FC = () => {
           const vOffset = (range.start + v) * 3;
           targetGlow[range.start + v] = targetGlowVal;
 
-          const stratumColors = theme === 'paper' ? STRATUM_COLORS_PAPER : STRATUM_COLORS_NIGHT;
+          const stratumColors = theme === 'paper' ? stratumColorsPaper : stratumColorsNight;
           const activeBg = theme === 'paper' ? PAPER_BG : NIGHT_BG;
           const emberCol = theme === 'paper' ? PAPER_EMBER : NIGHT_EMBER;
           const srcHue = stratumColors[range.sourceStratum] || activeBg;

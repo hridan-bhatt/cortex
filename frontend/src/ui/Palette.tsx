@@ -4,14 +4,26 @@ import { gsap, DURATION, CORTEX_EASE } from './motion';
 import { useCortexStore } from '../state/store';
 import { searchNodes, SearchMatch } from '../domain/search';
 import { getStratumColor } from '../domain/strata';
+import { useImpactRunner } from './useImpactRunner';
+import { useTraceRunner } from './useTraceRunner';
+import { useWhatIfRunner } from './useWhatIfRunner';
+import { useSimulateRunner } from './useSimulateRunner';
 
 export const Palette: React.FC = () => {
   const mode = useCortexStore((state) => state.mode);
+  const queryMode = useCortexStore((state) => state.queryMode);
+  const traceSourceId = useCortexStore((state) => state.traceSourceId);
+  const setTraceSourceId = useCortexStore((state) => state.setTraceSourceId);
   const isPaletteOpen = useCortexStore((state) => state.isPaletteOpen);
   const setPaletteOpen = useCortexStore((state) => state.setPaletteOpen);
   const searchIndex = useCortexStore((state) => state.searchIndex);
   const triggerFlyTo = useCortexStore((state) => state.triggerFlyTo);
   const setSelectedNodeId = useCortexStore((state) => state.setSelectedNodeId);
+
+  const { runImpact } = useImpactRunner();
+  const { runTrace } = useTraceRunner();
+  const { runWhatIf } = useWhatIfRunner();
+  const { runSimulate } = useSimulateRunner();
 
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -92,10 +104,26 @@ export const Palette: React.FC = () => {
     }
   };
 
-  const handleSelect = (match: SearchMatch, runImpact: boolean = false) => {
+  const handleSelect = (match: SearchMatch, forceImpact: boolean = false) => {
+    const id = match.node.id;
     closePalette(() => {
-      setSelectedNodeId(match.node.id);
-      triggerFlyTo(match.node.id, runImpact);
+      triggerFlyTo(id, forceImpact);
+      if (forceImpact || queryMode === 'impact') {
+        setSelectedNodeId(id);
+        runImpact(id);
+      } else if (queryMode === 'whatif') {
+        runWhatIf(id);
+      } else if (queryMode === 'simulate') {
+        runSimulate(id);
+      } else if (queryMode === 'trace') {
+        if (!traceSourceId || traceSourceId === id) {
+          setTraceSourceId(id);
+        } else {
+          runTrace(traceSourceId, id);
+        }
+      } else {
+        setSelectedNodeId(id);
+      }
     });
   };
 

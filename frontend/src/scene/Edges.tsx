@@ -8,7 +8,8 @@ const FLOW_SPEED = 26.0 / 7.0; // Crosses 26-unit gap in ~7 seconds (3.714 units
 
 export const Edges: React.FC = () => {
   const mode = useCortexStore((state) => state.mode);
-  const theme = useCortexStore.getState().theme;
+  const theme = useCortexStore((state) => state.theme);
+  const adapter = useCortexStore((state) => state.adapter);
   const edges = useCortexStore((state) => state.edges);
   const positions = useCortexStore((state) => state.positions);
   const nodeStrata = useCortexStore((state) => state.nodeStrata);
@@ -112,8 +113,8 @@ export const Edges: React.FC = () => {
       const sSrc = nodeStrata.get(edge.sourceId) ?? 6;
       const sTgt = nodeStrata.get(edge.targetId) ?? 6;
 
-      tempSrcCol.set(getStratumColor(sSrc, undefined, theme)).lerp(bgCol, 0.3);
-      tempTgtCol.set(getStratumColor(sTgt, undefined, theme)).lerp(bgCol, 0.3);
+      tempSrcCol.set(getStratumColor(sSrc, adapter, theme)).lerp(bgCol, 0.3);
+      tempTgtCol.set(getStratumColor(sTgt, adapter, theme)).lerp(bgCol, 0.3);
 
       colArray[i * 6 + 0] = tempSrcCol.r;
       colArray[i * 6 + 1] = tempSrcCol.g;
@@ -129,7 +130,7 @@ export const Edges: React.FC = () => {
       lineColors: colArray,
       lineDistances: distArray,
     };
-  }, [edges, positions, nodeStrata, theme]);
+  }, [edges, positions, nodeStrata, adapter, theme]);
 
   // Setup buffer attributes on geometry
   useEffect(() => {

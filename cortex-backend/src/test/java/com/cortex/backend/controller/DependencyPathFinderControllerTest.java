@@ -206,6 +206,50 @@ class DependencyPathFinderControllerTest {
     }
 
     @Test
+    @DisplayName("GET /traverse/dependencies/{entityId}?direction=forward returns direct and indirect outgoing dependencies")
+    void testForwardDependenciesEndpointSuccess() throws Exception {
+        // OrderController (nodeA) depends on OrderService (nodeB, depth 1) -> PaymentService (nodeC, depth 2).
+        mockMvc.perform(get("/traverse/dependencies/" + nodeA.getEntityId())
+                        .param("direction", "forward"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.entity.entityName", is("OrderController")))
+                .andExpect(jsonPath("$.direction", is("forward")))
+                .andExpect(jsonPath("$.directDependents", is(1)))
+                .andExpect(jsonPath("$.indirectDependents", is(1)))
+                .andExpect(jsonPath("$.totalDependents", is(2)))
+                .andExpect(jsonPath("$.dependents", hasSize(2)))
+                .andExpect(jsonPath("$.dependents[0].entityName", is("OrderService")))
+                .andExpect(jsonPath("$.dependents[0].depth", is(1)))
+                .andExpect(jsonPath("$.dependents[0].evidenceRef", is("OrderController.java:L12")))
+                .andExpect(jsonPath("$.dependents[1].entityName", is("PaymentService")))
+                .andExpect(jsonPath("$.dependents[1].depth", is(2)))
+                .andExpect(jsonPath("$.dependents[1].evidenceRef", is("OrderService.java:L20")));
+    }
+
+    @Test
+    @DisplayName("GET /traverse/forward-dependencies/{entityId} alias works and leaf node has 0 forward deps")
+    void testForwardDependenciesAliasAndLeaf() throws Exception {
+        mockMvc.perform(get("/traverse/forward-dependencies/" + nodeA.getId()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.direction", is("forward")))
+                .andExpect(jsonPath("$.totalDependents", is(2)));
+
+        mockMvc.perform(get("/traverse/forward-dependencies/" + nodeC.getEntityId()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.direction", is("forward")))
+                .andExpect(jsonPath("$.totalDependents", is(0)))
+                .andExpect(jsonPath("$.dependents", hasSize(0)));
+    }
+
+    @Test
+    @DisplayName("GET /traverse/dependencies/{entityId} rejects invalid direction with 400")
+    void testDependenciesInvalidDirection() throws Exception {
+        mockMvc.perform(get("/traverse/dependencies/" + nodeA.getEntityId())
+                        .param("direction", "sideways"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
     @DisplayName("GET /analysis/circular-dependencies returns 0 cycles on acyclic graph")
     void testCircularDependenciesWhenNoneExist() throws Exception {
         mockMvc.perform(get("/analysis/circular-dependencies"))

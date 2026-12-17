@@ -15,12 +15,13 @@ export const TraceHud: React.FC = () => {
   const reverseDepsData = useCortexStore((state) => state.reverseDepsData);
   const reverseDepsError = useCortexStore((state) => state.reverseDepsError);
   const reverseDepsLoading = useCortexStore((state) => state.reverseDepsLoading);
+  const depsDirection = useCortexStore((state) => state.depsDirection);
   const setTraceHoveredNodeId = useCortexStore((state) => state.setTraceHoveredNodeId);
   const clearTrace = useCortexStore((state) => state.clearTrace);
   const setPingNodeId = useCortexStore((state) => state.setPingNodeId);
   const nodes = useCortexStore((state) => state.nodes);
 
-  const { runReverseDeps } = useTraceRunner();
+  const { runDependencies } = useTraceRunner();
 
   const containerRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLDivElement>(null);
@@ -61,7 +62,7 @@ export const TraceHud: React.FC = () => {
         );
       }
     }
-  }, [traceData?.from, traceData?.to, reverseDepsData?.entity?.id]);
+  }, [traceData?.from, traceData?.to, reverseDepsData?.entity?.id, reverseDepsData?.direction]);
 
   const handleClose = () => {
     if (containerRef.current) {
@@ -117,7 +118,7 @@ export const TraceHud: React.FC = () => {
   if (!traceData && !reverseDepsData) {
     let hintText = 'trace — select a source';
     if (traceLoading || reverseDepsLoading) {
-      hintText = traceLoading ? 'tracing dependency path…' : 'querying reverse dependencies…';
+      hintText = traceLoading ? 'tracing dependency path…' : 'querying dependencies…';
     } else if (traceSourceId) {
       const srcNode = nodes.find((n) => n.id === traceSourceId);
       hintText = `trace — select a target (from ${srcNode?.entityName || 'source'})`;
@@ -134,17 +135,19 @@ export const TraceHud: React.FC = () => {
     );
   }
 
-  // REVERSE DEPS VIEW
+  // DEPENDENCIES VIEW (REVERSE / FORWARD TOGGLE)
   if (reverseDepsData) {
     const rootName = reverseDepsData.entity?.entityName || 'Entity';
-    const headerText = `dependents — ${rootName}`;
+    const rootEntityId = reverseDepsData.entity?.id || traceSourceId;
+    const activeDirection = reverseDepsData.direction || depsDirection || 'reverse';
+    const isForward = activeDirection === 'forward';
 
     return (
       <PanelShell
         ref={containerRef}
         id="trace-reverse-hud"
         testId="trace-hud"
-        ariaLabel="Reverse Dependencies HUD"
+        ariaLabel="Dependencies HUD"
         variant="hud-bottom"
         isOpen={true}
         onClose={handleClose}
@@ -153,33 +156,77 @@ export const TraceHud: React.FC = () => {
         <PanelHeader
           title={
             <div ref={headerRef} className="flex items-center min-w-0">
-              {headerText.split('').map((char, i) => (
-                <span
-                  key={i}
-                  className={`header-letter ${i >= 13 ? 'text-ink font-medium' : 'text-muted'}`}
-                >
-                  {char}
-                </span>
-              ))}
+              <span className="header-letter text-muted whitespace-pre shrink-0">dependencies — </span>
+              <span className="header-letter text-ink font-medium truncate">{rootName}</span>
             </div>
           }
           onClose={handleClose}
-          closeTitle="Close trace HUD"
+          closeTitle="Close dependencies HUD"
         />
 
         <div ref={bodyRef} className="p-3">
-          {/* Reverse Deps Stat Anatomy */}
+          {/* Direction Toggle: Reverse (who uses X) vs Forward (what X uses) */}
+          <div className="flex items-center justify-between gap-2 pb-2 mb-1 border-b border-hairline">
+            <div
+              className="inline-flex items-center bg-surface2 border border-hairline rounded-[2px] p-0.5"
+              role="group"
+              aria-label="Dependency direction"
+            >
+              <button
+                type="button"
+                disabled={reverseDepsLoading}
+                onClick={() => rootEntityId && activeDirection !== 'reverse' && runDependencies(rootEntityId, 'reverse')}
+                className={`px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider rounded-[2px] transition-colors cursor-pointer ${
+                  !isForward
+                    ? 'bg-surface text-ink border border-hairline shadow-sm'
+                    : 'text-muted hover:text-ink border border-transparent'
+                }`}
+                title={`Entities that depend on ${rootName}`}
+              >
+                reverse
+              </button>
+              <button
+                type="button"
+                disabled={reverseDepsLoading}
+                onClick={() => rootEntityId && activeDirection !== 'forward' && runDependencies(rootEntityId, 'forward')}
+                className={`px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider rounded-[2px] transition-colors cursor-pointer ${
+                  isForward
+                    ? 'bg-surface text-ink border border-hairline shadow-sm'
+                    : 'text-muted hover:text-ink border border-transparent'
+                }`}
+                title={`Entities and libraries that ${rootName} relies on`}
+              >
+                forward
+              </button>
+            </div>
+            <span className="font-mono text-[10px] text-faint truncate">
+              {reverseDepsLoading
+                ? 'updating…'
+                : isForward
+                ? `what ${rootName} relies on`
+                : `who depends on ${rootName}`}
+            </span>
+          </div>
+
+          {/* Dependencies Stat Anatomy */}
           <div className="py-2">
             <div className="font-mono text-[28px] text-ink font-medium leading-none">
               {reverseDepsData.totalDependents}
             </div>
             <div className="font-mono text-[10px] text-muted uppercase tracking-[0.18em] mt-1">
-              total dependents (direct {reverseDepsData.directDependents} · indirect {reverseDepsData.indirectDependents})
+              {isForward ? 'total dependencies' : 'total dependents'} (direct {reverseDepsData.directDependents} · indirect {reverseDepsData.indirectDependents})
             </div>
           </div>
 
-          <div className="max-h-[34vh] overflow-y-auto space-y-0.5 border-t border-hairline pt-1.5">
-            {reverseDepsData.dependents.map((dep, idx) => {
+          {reverseDepsData.totalDependents === 0 ? (
+            <div className="py-4 text-center border-t border-hairline">
+              <div className="font-mono text-[11px] text-muted tracking-tight">
+                {isForward ? 'zero dependencies · leaf entity' : 'zero dependents · root entity'}
+              </div>
+            </div>
+          ) : (
+            <div className="max-h-[34vh] overflow-y-auto space-y-0.5 border-t border-hairline pt-1.5">
+              {reverseDepsData.dependents.map((dep, idx) => {
               const matchedNode = nodes.find(
                 (n) => n.id === dep.id || n.id === dep.nodeId || n.entityName === dep.entityName || n.entityId === dep.entityId
               );
@@ -190,7 +237,7 @@ export const TraceHud: React.FC = () => {
                   onMouseEnter={() => matchedNode && setTraceHoveredNodeId(matchedNode.id)}
                   onMouseLeave={() => setTraceHoveredNodeId(null)}
                   onClick={() => matchedNode && setPingNodeId(matchedNode.id)}
-                  className="font-mono text-[11px] py-1.5 px-2 text-muted hover:text-ink hover:bg-surface2/80 transition-colors cursor-pointer border-b border-hairline last:border-b-0 rounded-[2px]"
+                  className="hud-row font-mono text-[11px] py-1.5 px-2 text-muted hover:text-ink hover:bg-surface2/80 transition-colors cursor-pointer border-b border-hairline last:border-b-0 rounded-[2px]"
                 >
                   <div className="flex items-center gap-1.5 truncate">
                     <span className="text-accent font-medium shrink-0">d{dep.depth || 1}</span>
@@ -206,8 +253,9 @@ export const TraceHud: React.FC = () => {
                   )}
                 </div>
               );
-            })}
-          </div>
+              })}
+            </div>
+          )}
         </div>
       </PanelShell>
     );
@@ -218,7 +266,6 @@ export const TraceHud: React.FC = () => {
   const tgtNode = nodes.find((n) => n.id === traceTargetId);
   const srcName = srcNode?.entityName || traceData?.from || 'Source';
   const tgtName = tgtNode?.entityName || traceData?.to || 'Target';
-  const headerText = `trace — ${srcName} → ${tgtName}`;
 
   // Mean confidence across path edges
   const edges = traceData?.edges || [];
@@ -234,20 +281,16 @@ export const TraceHud: React.FC = () => {
       ariaLabel="Trace Path HUD"
       variant="hud-bottom"
       isOpen={true}
-      onClose={clearTrace}
+      onClose={handleClose}
       escPriority={50}
     >
       <PanelHeader
         title={
           <div ref={headerRef} className="flex items-center min-w-0">
-            {headerText.split('').map((char, i) => (
-              <span
-                key={i}
-                className={`header-letter ${i >= 8 ? 'text-ink font-medium' : 'text-muted'}`}
-              >
-                {char}
-              </span>
-            ))}
+            <span className="header-letter text-muted whitespace-pre shrink-0">trace — </span>
+            <span className="header-letter text-ink font-medium truncate">
+              {srcName} → {tgtName}
+            </span>
           </div>
         }
         onClose={handleClose}
@@ -288,7 +331,7 @@ export const TraceHud: React.FC = () => {
                     onMouseEnter={() => tNode && setTraceHoveredNodeId(tNode.id)}
                     onMouseLeave={() => setTraceHoveredNodeId(null)}
                     onClick={() => tNode && setPingNodeId(tNode.id)}
-                    className="font-mono text-[11px] py-1.5 px-2 text-muted hover:text-ink hover:bg-surface2/80 transition-colors cursor-pointer border-b border-hairline last:border-b-0 rounded-[2px]"
+                    className="hud-row font-mono text-[11px] py-1.5 px-2 text-muted hover:text-ink hover:bg-surface2/80 transition-colors cursor-pointer border-b border-hairline last:border-b-0 rounded-[2px]"
                   >
                     <div className="flex items-center gap-1.5 truncate">
                       <span className="text-ink font-medium shrink-0">{idx + 1}</span>
@@ -311,16 +354,16 @@ export const TraceHud: React.FC = () => {
           </>
         )}
 
-        {/* Footer Sub-action: Reverse Dependencies */}
+        {/* Footer Sub-action: Dependencies (Reverse / Forward) */}
         {traceSourceId && (
           <div className="pt-2 mt-2 border-t border-hairline flex items-center justify-end">
             <button
               type="button"
-              onClick={() => runReverseDeps(traceSourceId)}
+              onClick={() => runDependencies(traceSourceId, 'reverse')}
               className="flex items-center gap-1.5 px-2.5 py-1 bg-surface2 hover:bg-surface2/80 text-muted hover:text-ink font-mono text-[10px] tracking-tight uppercase border border-hairline transition-colors cursor-pointer rounded-[2px]"
             >
               <Zap className="w-3 h-3 text-accent" />
-              run reverse deps on {srcName}
+              inspect dependencies · {srcName}
             </button>
           </div>
         )}

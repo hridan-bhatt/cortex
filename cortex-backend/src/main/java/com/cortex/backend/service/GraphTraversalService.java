@@ -50,10 +50,11 @@ public class GraphTraversalService {
         List<EdgeEntity> edges = edgeRepo.findAll();
 
 
-        // This finds who DEPENDS_ON the start node......meaning who gets impacted
+        // This finds who DEPENDS_ON / IMPLEMENTS / CALLS / USES the start node (affected dependents)
         Map<String, List<Object[]>> reverseAdj = new HashMap<>();
         for (EdgeEntity e : edges) {
-            if ("DEPENDS_ON".equals(e.getRelationshipType()) || "IMPLEMENTS".equals(e.getRelationshipType())) {
+            if (e.getRelationshipType() != null &&
+                    DEPENDENCY_RELATIONSHIPS.contains(e.getRelationshipType().toUpperCase())) {
                 reverseAdj.computeIfAbsent(e.getTargetId(), k -> new ArrayList<>())
                           .add(new Object[]{e.getSourceId(), e.getRelationshipType()});
             }
@@ -265,8 +266,23 @@ public class GraphTraversalService {
 
     @Transactional(readOnly = true)
     public GraphDtos.ReverseDependencyResponse analyzeReverseDependencies(String entityId) {
+        return analyzeDependencies(entityId, "reverse");
+    }
+
+    @Transactional(readOnly = true)
+    public GraphDtos.ReverseDependencyResponse analyzeDependencies(String entityId, String direction) {
         if (entityId == null || entityId.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Parameter 'entityId' is required");
+        }
+
+        String normalizedDir = (direction == null || direction.isBlank()) ? "reverse" : direction.trim().toLowerCase();
+        boolean forward;
+        if ("forward".equals(normalizedDir)) {
+            forward = true;
+        } else if ("reverse".equals(normalizedDir)) {
+            forward = false;
+        } else {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid direction '" + direction + "'. Use 'reverse' or 'forward'.");
         }
 
         Optional<NodeEntity> nodeOpt = nodeRepo.findByIdOrEntityId(entityId.trim());
@@ -274,7 +290,7 @@ public class GraphTraversalService {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Entity '" + entityId + "' not found");
         }
 
-        NodeEntity targetNode = nodeOpt.get();
+        NodeEntity rootNode = nodeOpt.get();
 
         List<NodeEntity> allNodes = nodeRepo.findAll();
         Map<String, NodeEntity> nodeById = new HashMap<>();
@@ -283,26 +299,40 @@ public class GraphTraversalService {
         }
 
         List<EdgeEntity> edges = edgeRepo.findAll();
+        return traverseDirectionalDependencies(rootNode, nodeById, edges, forward);
+    }
 
-        // In Cortex: A DEPENDS_ON B means A depends on B (A is source, B is target).
-        // Reverse dependency analysis of B finds what depends on B (incoming dependencies).
-        // Supported structural relationships: DEPENDS_ON, IMPLEMENTS, CALLS, USES.
-        // Reverse adjacency map: targetId -> List<EdgeEntity> (edges where target is the depended-upon entity)
-        Map<String, List<EdgeEntity>> reverseAdj = new HashMap<>();
+    private GraphDtos.ReverseDependencyResponse analyzeReverseDependencies(
+            NodeEntity targetNode,
+            Map<String, NodeEntity> nodeById,
+            List<EdgeEntity> edges) {
+        return traverseDirectionalDependencies(targetNode, nodeById, edges, false);
+    }
+
+    private GraphDtos.ReverseDependencyResponse traverseDirectionalDependencies(
+            NodeEntity rootNode,
+            Map<String, NodeEntity> nodeById,
+            List<EdgeEntity> edges,
+            boolean forward) {
+
+        // Reverse: who depends on rootNode (index by targetId -> traverse to sourceId).
+        // Forward: what rootNode depends on (index by sourceId -> traverse to targetId).
+        Map<String, List<EdgeEntity>> adj = new HashMap<>();
         for (EdgeEntity e : edges) {
             if (e.getRelationshipType() != null && DEPENDENCY_RELATIONSHIPS.contains(e.getRelationshipType().toUpperCase())) {
-                reverseAdj.computeIfAbsent(e.getTargetId(), k -> new ArrayList<>()).add(e);
+                String key = forward ? e.getSourceId() : e.getTargetId();
+                adj.computeIfAbsent(key, k -> new ArrayList<>()).add(e);
             }
         }
 
-        // BFS traversal for reverse dependencies to discover direct and indirect callers
+        // BFS traversal to discover direct (depth 1) and indirect (depth >= 2) entities
         Set<String> visited = new HashSet<>();
         Queue<ReverseStep> queue = new LinkedList<>();
 
-        visited.add(targetNode.getId());
-        queue.add(new ReverseStep(targetNode.getId(), 0, null));
+        visited.add(rootNode.getId());
+        queue.add(new ReverseStep(rootNode.getId(), 0, null));
 
-        List<GraphDtos.DependentItemDto> dependentsList = new ArrayList<>();
+        List<GraphDtos.DependentItemDto> itemsList = new ArrayList<>();
         int maxSteps = 10000;
         int steps = 0;
 
@@ -310,19 +340,19 @@ public class GraphTraversalService {
             ReverseStep curr = queue.poll();
             steps++;
 
-            List<EdgeEntity> incomingEdges = reverseAdj.getOrDefault(curr.nodeId, Collections.emptyList());
-            for (EdgeEntity edge : incomingEdges) {
-                String dependentNodeId = edge.getSourceId();
-                if (!visited.contains(dependentNodeId)) {
-                    visited.add(dependentNodeId);
+            List<EdgeEntity> stepEdges = adj.getOrDefault(curr.nodeId, Collections.emptyList());
+            for (EdgeEntity edge : stepEdges) {
+                String nextNodeId = forward ? edge.getTargetId() : edge.getSourceId();
+                if (!visited.contains(nextNodeId)) {
+                    visited.add(nextNodeId);
                     int depth = curr.depth + 1;
-                    NodeEntity depNode = nodeById.get(dependentNodeId);
-                    if (depNode != null) {
-                        dependentsList.add(new GraphDtos.DependentItemDto(
-                                depNode.getId(),
-                                depNode.getEntityId(),
-                                depNode.getEntityName() != null ? depNode.getEntityName() : depNode.getEntityId(),
-                                depNode.getEntityType(),
+                    NodeEntity nextNode = nodeById.get(nextNodeId);
+                    if (nextNode != null) {
+                        itemsList.add(new GraphDtos.DependentItemDto(
+                                nextNode.getId(),
+                                nextNode.getEntityId(),
+                                nextNode.getEntityName() != null ? nextNode.getEntityName() : nextNode.getEntityId(),
+                                nextNode.getEntityType(),
                                 depth,
                                 edge.getRelationshipType(),
                                 edge.getId(),
@@ -331,14 +361,14 @@ public class GraphTraversalService {
                                 edge.getMetadataJson() != null ? edge.getMetadataJson() : Collections.emptyMap()
                         ));
                     }
-                    queue.add(new ReverseStep(dependentNodeId, depth, edge));
+                    queue.add(new ReverseStep(nextNodeId, depth, edge));
                 }
             }
         }
 
         int directCount = 0;
         int indirectCount = 0;
-        for (GraphDtos.DependentItemDto dep : dependentsList) {
+        for (GraphDtos.DependentItemDto dep : itemsList) {
             if (dep.getDepth() == 1) {
                 directCount++;
             } else {
@@ -347,11 +377,12 @@ public class GraphTraversalService {
         }
 
         GraphDtos.ReverseDependencyResponse response = new GraphDtos.ReverseDependencyResponse();
-        response.setEntity(toPathNodeDto(targetNode));
+        response.setEntity(toPathNodeDto(rootNode));
+        response.setDirection(forward ? "forward" : "reverse");
         response.setDirectDependents(directCount);
         response.setIndirectDependents(indirectCount);
-        response.setTotalDependents(dependentsList.size());
-        response.setDependents(dependentsList);
+        response.setTotalDependents(itemsList.size());
+        response.setDependents(itemsList);
         return response;
     }
 
@@ -382,6 +413,13 @@ public class GraphTraversalService {
         }
 
         List<EdgeEntity> allEdges = edgeRepo.findAll();
+        return detectCircularDependencies(allNodes, nodeById, allEdges);
+    }
+
+    private GraphDtos.CircularDependencyResponse detectCircularDependencies(
+            List<NodeEntity> allNodes,
+            Map<String, NodeEntity> nodeById,
+            List<EdgeEntity> allEdges) {
 
         // Build outgoing edges map filtered by supported dependency relationships between existing nodes
         Map<String, List<EdgeEntity>> outgoingEdges = new HashMap<>();
@@ -554,8 +592,14 @@ public class GraphTraversalService {
 
         NodeEntity targetNode = nodeOpt.get();
 
-        // Reuse reverse dependency analysis for canonical incoming dependent traversal
-        GraphDtos.ReverseDependencyResponse reverseResp = analyzeReverseDependencies(entityId);
+        Map<String, NodeEntity> nodeById = new HashMap<>();
+        for (NodeEntity n : allNodes) {
+            nodeById.put(n.getId(), n);
+        }
+        List<EdgeEntity> allEdges = edgeRepo.findAll();
+
+        // Reuse reverse dependency and cycle analysis against the single snapshot
+        GraphDtos.ReverseDependencyResponse reverseResp = analyzeReverseDependencies(targetNode, nodeById, allEdges);
         List<GraphDtos.DependentItemDto> dependents = reverseResp.getDependents();
 
         int maxDepth = 0;
@@ -564,11 +608,6 @@ public class GraphTraversalService {
         int affectedRepositories = 0;
         Set<String> distinctPackages = new HashSet<>();
         Map<String, Integer> byType = new LinkedHashMap<>();
-
-        Map<String, NodeEntity> nodeById = new HashMap<>();
-        for (NodeEntity n : allNodes) {
-            nodeById.put(n.getId(), n);
-        }
 
         for (GraphDtos.DependentItemDto dep : dependents) {
             if (dep.getDepth() > maxDepth) {
@@ -603,7 +642,7 @@ public class GraphTraversalService {
 
         // Check if target node participates in any detected circular dependency
         boolean inCycle = false;
-        GraphDtos.CircularDependencyResponse cycleResp = detectCircularDependencies();
+        GraphDtos.CircularDependencyResponse cycleResp = detectCircularDependencies(allNodes, nodeById, allEdges);
         for (GraphDtos.CircularDependencyGroupDto group : cycleResp.getCircularDependencies()) {
             for (GraphDtos.PathNodeDto n : group.getEntities()) {
                 if (targetNode.getId().equals(n.getId()) ||

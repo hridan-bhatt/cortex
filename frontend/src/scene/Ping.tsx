@@ -18,7 +18,7 @@ const TOTAL_DURATION = (PULSE_COUNT - 1) * PULSE_STAGGER + PULSE_DURATION; // ~1
 export const Ping: React.FC<PingProps> = ({ nodeId, onComplete }) => {
   const positions = useCortexStore((state) => state.positions);
   const radii = useCortexStore((state) => state.radii);
-  const theme = useCortexStore.getState().theme;
+  const theme = (typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme')) || useCortexStore.getState().theme;
 
   const ring1Ref = useRef<THREE.Mesh>(null);
   const ring2Ref = useRef<THREE.Mesh>(null);
@@ -77,10 +77,14 @@ export const Ping: React.FC<PingProps> = ({ nodeId, onComplete }) => {
       const currentScale = 1.0 + progress * 1.57;
       ringMesh.scale.set(currentScale, currentScale, 1);
 
-      // Opacity accent 0.85 -> 0
+      // Opacity accent 0.85 -> 0 and dynamic theme color tracking
       const mat = ringMesh.material as THREE.MeshBasicMaterial;
       if (mat) {
         mat.opacity = 0.85 * (1 - progress);
+        const isCurPaper = (typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme') === 'paper');
+        const targetColor = isCurPaper ? '#8A6A1F' : COLOR_ACCENT;
+        mat.color.set(targetColor);
+        mat.blending = isCurPaper ? THREE.NormalBlending : THREE.AdditiveBlending;
       }
     }
   });

@@ -151,7 +151,7 @@ export const HelpOverlay: React.FC = () => {
                     {v.name}
                   </span>
                   <span className="text-faint text-[10px]">—</span>
-                  <span className="font-sans text-[13px] text-muted truncate">
+                  <span className="font-sans text-[13px] text-muted leading-snug">
                     {v.desc}
                   </span>
                 </div>

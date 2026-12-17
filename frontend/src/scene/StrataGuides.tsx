@@ -40,31 +40,36 @@ export const StrataGuides: React.FC = () => {
     };
   }, [strataMeta]);
 
+  // Hide background guides entirely during scroll descent so intro stages stay clean;
+  // only mount in instrument mode and non-minimal view mode.
+  if (mode !== 'instrument' || complexityMode === 'min') {
+    return null;
+  }
+
   return (
     <group>
       {/* Hairline lineSegments geometry completely removed per Fix B */}
 
-      {/* Screen-space HTML labels at left edge of bowed arc (disabled in MINIMAL view mode) */}
-      {complexityMode !== 'min' && strataMeta.map((meta) => {
+      {/* Screen-space HTML labels at right of left band edge without clipping under VerbRail */}
+      {strataMeta.map((meta) => {
         const color = getStratumColor(meta.stratumIndex);
-        const isInstrument = mode === 'instrument';
         const isHoveredBand = hoveredStratumIndex === meta.stratumIndex;
         const rank = bottomToTopRankMap.get(meta.stratumIndex) ?? 0;
         const delayMs = entranceDone ? 0 : rank * 60;
 
-        const baseOpacity = isInstrument ? (isHoveredBand ? 1.0 : 0.85) : 0.12;
+        const baseOpacity = isHoveredBand ? 1.0 : 0.88;
         const opacityVal = hasEntered ? baseOpacity : 0;
         const transformY = hasEntered ? '-50%' : 'calc(-50% + 8px)';
 
         return (
           <Html
             key={meta.stratumIndex}
-            position={[-meta.bandWidth / 2 - 3, meta.y, 0]}
+            position={[-Math.min(meta.bandWidth / 2 + 1.2, 26), meta.y, 0]}
             transform={false}
             zIndexRange={[10, 0]}
             style={{
               transform: `translate(-100%, ${transformY})`,
-              pointerEvents: isInstrument ? 'auto' : 'none',
+              pointerEvents: 'auto',
               opacity: opacityVal,
               transition: `opacity 240ms ${CORTEX_BEZIER} ${delayMs}ms, transform 240ms ${CORTEX_BEZIER} ${delayMs}ms`,
             }}
@@ -73,16 +78,12 @@ export const StrataGuides: React.FC = () => {
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                if (isInstrument) {
-                  toggleSoloStratum(meta.stratumIndex);
-                }
+                toggleSoloStratum(meta.stratumIndex);
               }}
               className={`font-mono text-[10px] tracking-[0.18em] whitespace-nowrap select-none lowercase flex items-center gap-1.5 transition-all rounded-[2px] ${
-                isInstrument
-                  ? isHoveredBand
-                    ? 'text-ink cursor-pointer bg-surface border border-accent/60 px-1.5 py-0.5 shadow-md scale-105 rounded-[2px] underline decoration-accent decoration-2 underline-offset-2'
-                    : 'text-muted hover:text-ink cursor-pointer bg-surface hover:bg-surface2 px-1.5 py-0.5 border border-hairline hover:border-accent hover:underline hover:decoration-accent hover:decoration-2 hover:underline-offset-2 rounded-[2px]'
-                  : 'text-muted pointer-events-none'
+                isHoveredBand
+                  ? 'text-ink cursor-pointer bg-surface border border-accent/60 px-1.5 py-0.5 shadow-md scale-105 rounded-[2px] underline decoration-accent decoration-2 underline-offset-2'
+                  : 'text-muted hover:text-ink cursor-pointer bg-surface hover:bg-surface2 px-1.5 py-0.5 border border-hairline hover:border-accent hover:underline hover:decoration-accent hover:decoration-2 hover:underline-offset-2 rounded-[2px]'
               }`}
             >
               <span className="w-[14px] h-[1px] bg-current opacity-70 shrink-0 inline-block mr-0.5" />

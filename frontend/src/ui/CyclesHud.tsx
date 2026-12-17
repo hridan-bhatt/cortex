@@ -120,7 +120,6 @@ export const CyclesHud: React.FC = () => {
   }
 
   const totalCycles = cyclesData.totalCycles || 0;
-  const headerText = `cycles · ${totalCycles} detected`;
 
   const handleFrameCycle = (cycle: any, index: number) => {
     setCyclesSelectedCycleId(cycle.id);
@@ -155,14 +154,10 @@ export const CyclesHud: React.FC = () => {
       <PanelHeader
         title={
           <div ref={headerRef} className="flex items-center min-w-0">
-            {headerText.split('').map((char, i) => (
-              <span
-                key={i}
-                className={`header-letter ${i >= 8 ? 'text-ink font-medium' : 'text-muted'}`}
-              >
-                {char}
-              </span>
-            ))}
+            <span className="header-letter text-muted whitespace-pre shrink-0">cycles · </span>
+            <span className="header-letter text-ink font-medium truncate">
+              {totalCycles} detected
+            </span>
           </div>
         }
         onClose={handleClose}
@@ -207,7 +202,7 @@ export const CyclesHud: React.FC = () => {
                     onMouseEnter={() => setCyclesHoveredCycleId(cycle.id)}
                     onMouseLeave={() => setCyclesHoveredCycleId(null)}
                     onClick={() => handleFrameCycle(cycle, i)}
-                    className="p-2 bg-surface2/40 hover:bg-surface2/80 border border-transparent hover:border-hairline transition-colors cursor-pointer rounded-[2px]"
+                    className="hud-row p-2 bg-surface2/40 hover:bg-surface2/80 border border-transparent hover:border-hairline transition-colors cursor-pointer rounded-[2px]"
                   >
                     <div className="flex items-center justify-between">
                       <span className="font-mono text-[11px] text-ink font-medium">

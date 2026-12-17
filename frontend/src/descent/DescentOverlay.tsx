@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useCallback } from 'react';
+import React, { useEffect, useRef, useCallback, useMemo } from 'react';
 import Lenis from 'lenis';
 import { gsap, DURATION, CORTEX_EASE } from '../ui/motion';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
@@ -28,7 +28,10 @@ export const DescentOverlay: React.FC = () => {
   const strataMeta = useCortexStore((state) => state.strataMeta);
   const isReady = status === 'ready';
 
-  const beats = getBeats(adapter, strataMeta, customProjectName || undefined);
+  const beats = useMemo(
+    () => getBeats(adapter, strataMeta, customProjectName || undefined),
+    [adapter, strataMeta, customProjectName]
+  );
 
   const ctx: BeatContext = {
     adapter: adapter || 'vaultx',
@@ -68,23 +71,40 @@ export const DescentOverlay: React.FC = () => {
     });
   };
 
-  // Continuous scroll function: every beat line computed from live scroll position
-  // Continuous y +48 -> 0 -> -48 and opacity 0 -> 1 -> 0 via smoothstep with ~0.8% vh per-line offset.
-  // Bidirectional scrub decrements counts with 0 pops.
+  // Continuous scroll function with strict layout read/write separation (zero layout thrash)
   const updateTransforms = useCallback(() => {
     const vh = window.innerHeight || 1000;
     const viewportCenter = vh / 2;
 
-    beats.forEach((beat) => {
+    // Pass 1: batch all DOM geometry reads before any style/text mutations
+    const measurements: {
+      beatId: number;
+      contentEl: HTMLElement;
+      rect: DOMRect;
+    }[] = [];
+
+    for (let b = 0; b < beats.length; b++) {
+      const beat = beats[b];
       const sectionEl = document.getElementById(`beat-section-${beat.id}`);
       const contentEl = document.getElementById(`beat-content-${beat.id}`);
-      if (!sectionEl || !contentEl) return;
+      if (sectionEl && contentEl) {
+        measurements.push({
+          beatId: beat.id,
+          contentEl,
+          rect: sectionEl.getBoundingClientRect(),
+        });
+      }
+    }
 
-      const rect = sectionEl.getBoundingClientRect();
+    // Pass 2: compute and apply GPU transforms / opacity / text updates without interleaved reads
+    for (let m = 0; m < measurements.length; m++) {
+      const { contentEl, rect } = measurements[m];
       if (rect.bottom < -100 || rect.top > vh + 100) {
-        contentEl.style.opacity = '0';
-        contentEl.style.pointerEvents = 'none';
-        return;
+        if (contentEl.style.opacity !== '0') {
+          contentEl.style.opacity = '0';
+          contentEl.style.pointerEvents = 'none';
+        }
+        continue;
       }
 
       const sectionCenter = rect.top + rect.height / 2;
@@ -133,14 +153,16 @@ export const DescentOverlay: React.FC = () => {
           } else {
             countProg = 1;
           }
-          const currentVal = Math.round(target * countProg);
-          el.innerText = String(currentVal);
+          const nextText = String(Math.round(target * countProg));
+          if (el.textContent !== nextText) {
+            el.textContent = nextText;
+          }
         });
       }
 
       contentEl.style.opacity = '1';
       contentEl.style.pointerEvents = Math.abs(u) < 0.35 ? 'auto' : 'none';
-    });
+    }
   }, [beats]);
 
   // Initialize Lenis and bind continuous scroll updates
@@ -156,7 +178,6 @@ export const DescentOverlay: React.FC = () => {
 
     const onScroll = () => {
       ScrollTrigger.update();
-      updateTransforms();
     };
     lenis.on('scroll', onScroll);
 

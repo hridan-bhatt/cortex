@@ -5,16 +5,16 @@ import { useCortexStore } from '../state/store';
 export const Cursor: React.FC = () => {
   const mode = useCortexStore((state) => state.mode);
   const queryMode = useCortexStore((state) => state.queryMode);
-  const hoveredNodeId = useCortexStore((state) => state.hoveredNodeId);
 
   const dotRef = useRef<HTMLDivElement>(null);
   const ringRef = useRef<HTMLDivElement>(null);
 
-  // Exact pointer coordinates (0 lag)
+  // Exact pointer coordinates & reactive flags kept in refs so event/rAF hooks never churn
   const pointerPos = useRef({ x: -100, y: -100 });
-  // Eased ring coordinates
   const ringPos = useRef({ x: -100, y: -100 });
   const lastTimeRef = useRef(performance.now());
+  const isInteractiveRef = useRef(false);
+  const animIdRef = useRef<number | null>(null);
 
   const [isInteractive, setIsInteractive] = useState(false);
   const [isOverInput, setIsOverInput] = useState(false);
@@ -23,64 +23,16 @@ export const Cursor: React.FC = () => {
   useEffect(() => {
     if (mode === 'descent') {
       document.body.classList.remove('custom-cursor-active');
+      if (animIdRef.current !== null) {
+        cancelAnimationFrame(animIdRef.current);
+        animIdRef.current = null;
+      }
       return;
     }
 
     document.body.classList.add('custom-cursor-active');
 
-    const onPointerMove = (e: PointerEvent) => {
-      const x = e.clientX;
-      const y = e.clientY;
-
-      pointerPos.current = { x, y };
-      setIsVisible(true);
-
-      // Snap dot immediately with zero lag
-      if (dotRef.current) {
-        dotRef.current.style.transform = `translate3d(${x - 2}px, ${y - 2}px, 0)`;
-      }
-
-      // Check element under cursor for text input vs interactive
-      const target = e.target as HTMLElement | null;
-      if (target) {
-        const isInput =
-          target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.isContentEditable;
-        setIsOverInput(isInput);
-
-        const isInteract =
-          Boolean(hoveredNodeId) ||
-          target.tagName === 'BUTTON' ||
-          target.tagName === 'A' ||
-          target.getAttribute('role') === 'button' ||
-          Boolean(target.closest('button, a, [role="button"], .cursor-pointer, [data-interactive]'));
-
-        setIsInteractive(isInteract);
-      }
-    };
-
-    const onPointerLeave = () => {
-      setIsVisible(false);
-    };
-
-    window.addEventListener('pointermove', onPointerMove, { passive: true });
-    document.addEventListener('mouseleave', onPointerLeave);
-
-    return () => {
-      window.removeEventListener('pointermove', onPointerMove);
-      document.removeEventListener('mouseleave', onPointerLeave);
-      document.body.classList.remove('custom-cursor-active');
-    };
-  }, [mode, hoveredNodeId]);
-
-  // Eased ring follower loop: k = 1 - exp(-14 * dt)
-  useEffect(() => {
-    if (mode === 'descent') return;
-
-    let animId: number;
-
-    const tick = (now: number) => {
+    const stepRing = (now: number) => {
       const dt = Math.min((now - lastTimeRef.current) / 1000, 0.1);
       lastTimeRef.current = now;
 
@@ -94,32 +46,91 @@ export const Cursor: React.FC = () => {
       const dist = Math.sqrt(dx * dx + dy * dy);
 
       if (dist > 80 || rx < -50) {
-        // Snap immediately if distance exceeds 80px or initial frame
         ringPos.current.x = px;
         ringPos.current.y = py;
-      } else if (dist > 0.05) {
+      } else if (dist > 0.15) {
         const k = 1 - Math.exp(-14 * dt);
         ringPos.current.x += dx * k;
         ringPos.current.y += dy * k;
       } else {
-        animId = requestAnimationFrame(tick);
-        return;
+        ringPos.current.x = px;
+        ringPos.current.y = py;
+        animIdRef.current = null;
+        if (ringRef.current) {
+          const half = (isInteractiveRef.current ? 34 : 22) / 2;
+          ringRef.current.style.transform = `translate3d(${px - half}px, ${py - half}px, 0)`;
+        }
+        return; // Sleep rAF completely once converged
       }
 
       if (ringRef.current) {
-        const size = isInteractive ? 34 : 22;
-        const half = size / 2;
+        const half = (isInteractiveRef.current ? 34 : 22) / 2;
         ringRef.current.style.transform = `translate3d(${ringPos.current.x - half}px, ${
           ringPos.current.y - half
         }px, 0)`;
       }
 
-      animId = requestAnimationFrame(tick);
+      animIdRef.current = requestAnimationFrame(stepRing);
     };
 
-    animId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(animId);
-  }, [mode, isInteractive]);
+    const ensureLoop = () => {
+      if (animIdRef.current === null) {
+        lastTimeRef.current = performance.now();
+        animIdRef.current = requestAnimationFrame(stepRing);
+      }
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      const x = e.clientX;
+      const y = e.clientY;
+
+      pointerPos.current = { x, y };
+      setIsVisible((prev) => (prev ? prev : true));
+
+      if (dotRef.current) {
+        dotRef.current.style.transform = `translate3d(${x - 2}px, ${y - 2}px, 0)`;
+      }
+
+      const target = e.target as HTMLElement | null;
+      if (target) {
+        const isInput =
+          target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable;
+        setIsOverInput((prev) => (prev === isInput ? prev : isInput));
+
+        const hasHoveredNode = Boolean(useCortexStore.getState().hoveredNodeId);
+        const isInteract =
+          hasHoveredNode ||
+          target.tagName === 'BUTTON' ||
+          target.tagName === 'A' ||
+          target.getAttribute('role') === 'button' ||
+          Boolean(target.closest('button, a, [role="button"], .cursor-pointer, [data-interactive]'));
+
+        isInteractiveRef.current = isInteract;
+        setIsInteractive((prev) => (prev === isInteract ? prev : isInteract));
+      }
+
+      ensureLoop();
+    };
+
+    const onPointerLeave = () => {
+      setIsVisible(false);
+    };
+
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    document.addEventListener('mouseleave', onPointerLeave);
+
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      document.removeEventListener('mouseleave', onPointerLeave);
+      document.body.classList.remove('custom-cursor-active');
+      if (animIdRef.current !== null) {
+        cancelAnimationFrame(animIdRef.current);
+        animIdRef.current = null;
+      }
+    };
+  }, [mode]);
 
   if (mode === 'descent' || !isVisible) {
     return null;

@@ -13,8 +13,17 @@ export function useMagnetic<T extends HTMLElement = HTMLButtonElement>(maxDistan
     const el = ref.current;
     if (!el) return;
 
+    let cachedRect: DOMRect | null = null;
+    const quickX = gsap.quickTo(el, 'x', { duration: DURATION.MICRO, ease: CORTEX_EASE });
+    const quickY = gsap.quickTo(el, 'y', { duration: DURATION.MICRO, ease: CORTEX_EASE });
+
+    const onMouseEnter = () => {
+      cachedRect = el.getBoundingClientRect();
+    };
+
     const onMouseMove = (e: MouseEvent) => {
-      const rect = el.getBoundingClientRect();
+      const rect = cachedRect || el.getBoundingClientRect();
+      cachedRect = rect;
       const centerX = rect.left + rect.width / 2;
       const centerY = rect.top + rect.height / 2;
 
@@ -24,32 +33,22 @@ export function useMagnetic<T extends HTMLElement = HTMLButtonElement>(maxDistan
       const dx = (e.clientX - centerX) / halfW;
       const dy = (e.clientY - centerY) / halfH;
 
-      const targetX = Math.max(-maxDistance, Math.min(maxDistance, dx * maxDistance));
-      const targetY = Math.max(-maxDistance, Math.min(maxDistance, dy * maxDistance));
-
-      gsap.to(el, {
-        x: targetX,
-        y: targetY,
-        duration: DURATION.MICRO,
-        ease: CORTEX_EASE,
-        overwrite: 'auto',
-      });
+      quickX(Math.max(-maxDistance, Math.min(maxDistance, dx * maxDistance)));
+      quickY(Math.max(-maxDistance, Math.min(maxDistance, dy * maxDistance)));
     };
 
     const onMouseLeave = () => {
-      gsap.to(el, {
-        x: 0,
-        y: 0,
-        duration: DURATION.MICRO,
-        ease: CORTEX_EASE,
-        overwrite: 'auto',
-      });
+      cachedRect = null;
+      quickX(0);
+      quickY(0);
     };
 
+    el.addEventListener('mouseenter', onMouseEnter);
     el.addEventListener('mousemove', onMouseMove);
     el.addEventListener('mouseleave', onMouseLeave);
 
     return () => {
+      el.removeEventListener('mouseenter', onMouseEnter);
       el.removeEventListener('mousemove', onMouseMove);
       el.removeEventListener('mouseleave', onMouseLeave);
       gsap.set(el, { x: 0, y: 0 });

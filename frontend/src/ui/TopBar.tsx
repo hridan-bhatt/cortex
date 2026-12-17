@@ -12,7 +12,19 @@ interface TopBarProps {
   onAbortTour?: () => void;
 }
 
+let cachedAdaptersPromise: Promise<AdapterDescriptor[]> | null = null;
+function fetchAdaptersOnce(): Promise<AdapterDescriptor[]> {
+  if (!cachedAdaptersPromise) {
+    cachedAdaptersPromise = fetchAdapters().catch((err) => {
+      cachedAdaptersPromise = null;
+      throw err;
+    });
+  }
+  return cachedAdaptersPromise;
+}
+
 export const TopBar: React.FC<TopBarProps> = ({ onStartTour, onAbortTour }) => {
+  const mode = useCortexStore((state) => state.mode);
   const adapter = useCortexStore((state) => state.adapter);
   const nodes = useCortexStore((state) => state.nodes);
   const edges = useCortexStore((state) => state.edges);
@@ -24,7 +36,22 @@ export const TopBar: React.FC<TopBarProps> = ({ onStartTour, onAbortTour }) => {
   const toggleAudio = useCortexStore((state) => state.toggleAudio);
   const isHelpOpen = useCortexStore((state) => state.isHelpOpen);
   const toggleHelp = useCortexStore((state) => state.toggleHelp);
-  const theme = useCortexStore((state) => state.theme);
+  // Track visual theme from DOM data-theme attribute (set at t~50ms during toggle)
+  // rather than React state (which updates at t=380ms) for smooth icon transitions
+  const reactTheme = useCortexStore((state) => state.theme);
+  const [theme, setVisualTheme] = useState<'night' | 'paper'>(reactTheme);
+  useEffect(() => {
+    setVisualTheme(reactTheme);
+  }, [reactTheme]);
+  useEffect(() => {
+    const el = document.documentElement;
+    const observer = new MutationObserver(() => {
+      const attr = el.getAttribute('data-theme') as 'night' | 'paper' | null;
+      if (attr) setVisualTheme(attr);
+    });
+    observer.observe(el, { attributes: true, attributeFilter: ['data-theme'] });
+    return () => observer.disconnect();
+  }, []);
   const toggleTheme = useCortexStore((state) => state.toggleTheme);
   const isRulesDrawerOpen = useCortexStore((state) => state.isRulesDrawerOpen);
   const toggleRulesDrawer = useCortexStore((state) => state.toggleRulesDrawer);
@@ -64,7 +91,7 @@ export const TopBar: React.FC<TopBarProps> = ({ onStartTour, onAbortTour }) => {
   ]);
 
   useEffect(() => {
-    fetchAdapters()
+    fetchAdaptersOnce()
       .then((list) => {
         if (list && list.length > 0) {
           setAvailableAdapters(list);
@@ -80,7 +107,9 @@ export const TopBar: React.FC<TopBarProps> = ({ onStartTour, onAbortTour }) => {
 
   const handleAdapterChange = (nextAdapter: string) => {
     if (nextAdapter !== adapter || customProjectName || status === 'error') {
-      loadGraph(nextAdapter, true);
+      loadGraph(nextAdapter, true).catch((err) => {
+        console.warn('[TopBar] Adapter switch failed:', err);
+      });
     }
   };
 
@@ -95,19 +124,19 @@ export const TopBar: React.FC<TopBarProps> = ({ onStartTour, onAbortTour }) => {
   return (
     <header className="h-10 bg-surface border-b border-hairline flex items-center justify-between z-20 relative select-none rounded-none pr-3">
       {/* Left: 56px Rail-aligned Brand compartment */}
-      <div className="flex items-center h-full">
+      <div className="flex items-center h-full shrink-0">
         <div className="w-14 h-full border-r border-hairline flex items-center justify-center shrink-0">
           <span className="font-mono text-[10px] tracking-[0.18em] text-ink uppercase font-medium">
             CORTEX
           </span>
         </div>
-        <span className="font-sans text-[11px] text-muted pl-3">
+        <span className="font-sans text-[11px] text-muted pl-3 hidden lg:inline whitespace-nowrap">
           codebase intelligence
         </span>
       </div>
 
       {/* Right: Search, Sound, Adapter switcher, replay intro & real stats readout */}
-      <div className="flex items-center space-x-3">
+      <div className="flex items-center space-x-2 sm:space-x-3 min-w-0 overflow-x-auto no-scrollbar">
         {/* Search trigger button (Phase 1A) */}
         <MagneticItem>
           <button
@@ -283,7 +312,7 @@ export const TopBar: React.FC<TopBarProps> = ({ onStartTour, onAbortTour }) => {
         <div className="text-faint text-[10px]">|</div>
 
         {/* Stats Readout with Custom Project Indication */}
-        <div className="font-mono text-[11px] text-muted">
+        <div className="font-mono text-[11px] text-muted whitespace-nowrap hidden md:block shrink-0">
           {customProjectName && (
             <>
               <span className="text-ink">custom · {customProjectName}</span>
@@ -328,7 +357,10 @@ export const TopBar: React.FC<TopBarProps> = ({ onStartTour, onAbortTour }) => {
               setIsSubmittingProject(true);
               setDialogError(null);
               try {
-                await loadGraph('java', true, cleanPath);
+                await loadGraph('java', true, cleanPath, {
+                  preserveOnError: true,
+                  keepMode: mode === 'instrument',
+                });
                 setIsOpenDialogOpen(false);
                 setProjectPathInput('');
               } catch (err: any) {

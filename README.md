@@ -23,7 +23,7 @@ Then open your browser to:
 http://localhost:8080/
 ```
 
-- Served as a same-origin SPA with real-time reasoning WebSocket streaming at `ws://localhost:8080/ws/reasoning`.
+- Served as a same-origin SPA with real-time reasoning WebSocket streaming at `ws://localhost:8080/ws/reason/{simulationId}`.
 - Includes full 3D visual instrument, cinematic descent, blast radius analysis, cycles detection, and interactive cascade simulations.
 
 ---

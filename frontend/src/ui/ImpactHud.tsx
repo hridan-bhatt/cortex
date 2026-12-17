@@ -146,7 +146,6 @@ export const ImpactHud: React.FC = () => {
   // Resolve target entity name
   const targetNode = nodes.find((n) => n.id === impactData.id || n.entityId === impactData.entityId);
   const targetName = targetNode?.entityName || impactData.entityId || impactData.id;
-  const headerText = `impact — ${targetName}`;
 
   return (
     <PanelShell
@@ -162,16 +161,8 @@ export const ImpactHud: React.FC = () => {
       <PanelHeader
         title={
           <div ref={headerRef} className="flex items-center min-w-0">
-            {headerText.split('').map((char, i) => (
-              <span
-                key={i}
-                className={`header-letter ${
-                  i >= 9 ? 'text-ink font-medium' : 'text-muted'
-                }`}
-              >
-                {char}
-              </span>
-            ))}
+            <span className="header-letter text-muted whitespace-pre shrink-0">impact — </span>
+            <span className="header-letter text-ink font-medium truncate">{targetName}</span>
           </div>
         }
         onClose={handleClose}
@@ -190,8 +181,15 @@ export const ImpactHud: React.FC = () => {
         </div>
 
         {/* Dependency chain rows list: "d{depth} · {entityName} · {relationshipType}" */}
-        <div className="max-h-[38vh] overflow-y-auto space-y-0.5 border-t border-hairline pt-1.5">
-          {impactData.dependencyChain.map((row, idx) => {
+        {impactData.impactedCount === 0 ? (
+          <div className="py-4 text-center border-t border-hairline">
+            <div className="font-mono text-[11px] text-muted tracking-tight">
+              zero dependents · no incoming dependents
+            </div>
+          </div>
+        ) : (
+          <div className="max-h-[38vh] overflow-y-auto space-y-0.5 border-t border-hairline pt-1.5">
+            {impactData.dependencyChain.map((row, idx) => {
             const matchingNode = nodes.find(
               (n) => n.entityName === row.entityName || n.entityId === row.entityId
             );
@@ -201,7 +199,7 @@ export const ImpactHud: React.FC = () => {
                 key={`${row.depth}-${row.entityName}-${idx}`}
                 onMouseEnter={() => matchingNode && setImpactHoveredNodeId(matchingNode.id)}
                 onMouseLeave={() => setImpactHoveredNodeId(null)}
-                className="font-mono text-[11px] py-1.5 px-2 flex items-center justify-between text-muted hover:text-ink hover:bg-surface2/80 transition-colors cursor-pointer border-b border-hairline last:border-b-0 rounded-[2px]"
+                className="hud-row font-mono text-[11px] py-1.5 px-2 flex items-center justify-between text-muted hover:text-ink hover:bg-surface2/80 transition-colors cursor-pointer border-b border-hairline last:border-b-0 rounded-[2px]"
               >
                 <div className="flex items-center gap-1.5 truncate">
                   <span className="text-accent font-medium shrink-0">d{row.depth}</span>
@@ -212,8 +210,9 @@ export const ImpactHud: React.FC = () => {
                 </div>
               </div>
             );
-          })}
-        </div>
+            })}
+          </div>
+        )}
       </div>
     </PanelShell>
   );

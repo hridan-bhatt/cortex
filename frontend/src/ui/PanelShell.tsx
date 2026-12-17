@@ -73,6 +73,7 @@ export const PanelShell = React.forwardRef<HTMLElement, PanelShellProps>(
     const panelIdRef = useRef(id || `panel-${Math.random().toString(36).slice(2, 9)}`);
     const [isMounted, setIsMounted] = useState(isOpen);
     const internalRef = useRef<HTMLElement | null>(null);
+    const hasAnimatedEnterRef = useRef(false);
 
     const setNodeRef = (node: HTMLElement | null) => {
       internalRef.current = node;
@@ -96,14 +97,19 @@ export const PanelShell = React.forwardRef<HTMLElement, PanelShellProps>(
       };
     }, [isOpen, onClose, escPriority]);
 
-    // Handle smooth mount and unmount with directional memory (L3)
+    // Handle smooth mount and unmount with directional memory without firing enter animation twice
     useEffect(() => {
-      const el = internalRef.current;
-      if (isOpen) {
+      if (isOpen && !isMounted) {
         setIsMounted(true);
-        if (el) {
-          let fromVars: gsap.TweenVars = { opacity: 0 };
-          let toVars: gsap.TweenVars = {
+        return;
+      }
+
+      const el = internalRef.current;
+      if (isOpen && isMounted) {
+        if (!hasAnimatedEnterRef.current && el) {
+          hasAnimatedEnterRef.current = true;
+          const fromVars: gsap.TweenVars = { opacity: 0 };
+          const toVars: gsap.TweenVars = {
             opacity: 1,
             duration: DURATION.STANDARD,
             ease: CORTEX_EASE,
@@ -118,22 +124,25 @@ export const PanelShell = React.forwardRef<HTMLElement, PanelShellProps>(
           }
           gsap.fromTo(el, fromVars, toVars);
         }
-      } else if (el && isMounted) {
-        let exitVars: gsap.TweenVars = {
-          opacity: 0,
-          duration: DURATION.MICRO,
-          ease: CORTEX_EASE,
-          overwrite: 'auto',
-          onComplete: () => setIsMounted(false),
-        };
-        if (variant === 'drawer-right') {
-          exitVars.x = 40;
-        } else if (variant === 'drawer-left') {
-          exitVars.x = -40;
+      } else if (!isOpen && isMounted) {
+        hasAnimatedEnterRef.current = false;
+        if (el) {
+          const exitVars: gsap.TweenVars = {
+            opacity: 0,
+            duration: DURATION.MICRO,
+            ease: CORTEX_EASE,
+            overwrite: 'auto',
+            onComplete: () => setIsMounted(false),
+          };
+          if (variant === 'drawer-right') {
+            exitVars.x = 40;
+          } else if (variant === 'drawer-left') {
+            exitVars.x = -40;
+          }
+          gsap.to(el, exitVars);
+        } else {
+          setIsMounted(false);
         }
-        gsap.to(el, exitVars);
-      } else {
-        setIsMounted(false);
       }
     }, [isOpen, isMounted, variant]);
 
@@ -152,7 +161,7 @@ export const PanelShell = React.forwardRef<HTMLElement, PanelShellProps>(
         break;
       case 'hud-bottom':
         variantClasses =
-          'fixed bottom-6 left-1/2 -translate-x-1/2 w-[440px] bg-surface border border-hairline shadow-2xl z-30 select-none pointer-events-auto rounded-[2px] flex flex-col';
+          'fixed bottom-6 left-1/2 -translate-x-1/2 w-[440px] max-w-[calc(100vw-80px)] bg-surface border border-hairline shadow-2xl z-30 select-none pointer-events-auto rounded-[2px] flex flex-col';
         break;
       case 'modal':
         variantClasses =

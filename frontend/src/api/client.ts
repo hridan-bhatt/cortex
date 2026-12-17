@@ -1,6 +1,7 @@
 import {
   ChangeImpactResponse,
   CircularDependencyResponse,
+  DependencyDirection,
   EntityDetailResponse,
   GraphResponse,
   IngestResponse,
@@ -22,7 +23,10 @@ const getBaseUrl = (): string => {
   if (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE_URL) {
     return import.meta.env.VITE_API_BASE_URL;
   }
-  if (typeof window !== 'undefined' && window.location.port !== '3000' && window.location.origin) {
+  if (typeof window !== 'undefined' && window.location.origin) {
+    if (window.location.port === '3000' || window.location.port === '5173') {
+      return `${window.location.protocol}//${window.location.hostname}:8080`;
+    }
     return window.location.origin;
   }
   return 'http://localhost:8080';
@@ -109,16 +113,23 @@ export async function fetchDependencyPath(fromId: string, toId: string): Promise
   return response.json();
 }
 
-export async function fetchReverseDependencies(id: string): Promise<ReverseDependencyResponse> {
-  const response = await fetch(`${BASE_URL}/traverse/reverse-dependencies/${encodeURIComponent(id)}`);
+export async function fetchReverseDependencies(
+  id: string,
+  direction: DependencyDirection = 'reverse'
+): Promise<ReverseDependencyResponse> {
+  const response = await fetch(
+    `${BASE_URL}/traverse/dependencies/${encodeURIComponent(id)}?direction=${encodeURIComponent(direction)}`
+  );
 
   if (!response.ok) {
     const errorText = await response.text();
-    throw new Error(`Failed to fetch reverse dependencies (${response.status}): ${errorText || response.statusText}`);
+    throw new Error(`Failed to fetch ${direction} dependencies (${response.status}): ${errorText || response.statusText}`);
   }
 
   return response.json();
 }
+
+export const fetchDependencies = fetchReverseDependencies;
 
 export async function fetchCircularDependencies(): Promise<CircularDependencyResponse> {
   const response = await fetch(`${BASE_URL}/traverse/circular-dependencies`);

@@ -83,7 +83,7 @@ public class CortexController {
                 "status", "online",
                 "project", props.getProjectName(),
                 "version", props.getVersion(),
-                "docs_url", "/swagger-ui.html"
+                "ws_endpoint", "/ws/reason/{simulationId}"
         ));
     }
 
@@ -134,38 +134,38 @@ public class CortexController {
         return ResponseEntity.ok(rules);
     }
 
+    private String resolveTargetEntityId(String requestedTargetId, String query) {
+        if (requestedTargetId != null && !requestedTargetId.isBlank()) {
+            String trimmed = requestedTargetId.trim();
+            Optional<NodeEntity> nodeOpt = nodeRepo.findByIdOrEntityId(trimmed);
+            if (nodeOpt.isPresent()) {
+                return nodeOpt.get().getEntityId();
+            }
+            for (NodeEntity node : nodeRepo.findAll()) {
+                if (node.getEntityName() != null && node.getEntityName().equalsIgnoreCase(trimmed)) {
+                    return node.getEntityId();
+                }
+            }
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Entity '" + trimmed + "' not found");
+        }
+
+        if (query != null && !query.isBlank()) {
+            String lowerQuery = query.toLowerCase();
+            for (NodeEntity node : nodeRepo.findAll()) {
+                if (node.getEntityName() != null && lowerQuery.contains(node.getEntityName().toLowerCase())) {
+                    return node.getEntityId();
+                } else if (node.getEntityId() != null && lowerQuery.contains(node.getEntityId().toLowerCase())) {
+                    return node.getEntityId();
+                }
+            }
+        }
+        return null;
+    }
+
 //    REASONING
     @PostMapping("/reason")
     public ResponseEntity<ReasonDtos.ReasonResponse> reason(@RequestBody ReasonDtos.ReasonRequest request) {
-        String targetId=request.getTargetEntityId();
-
-        if (targetId != null) {
-            Optional<NodeEntity> nodeOpt = nodeRepo.findByIdOrEntityId(targetId);
-            if (nodeOpt.isPresent()) {
-                targetId = nodeOpt.get().getEntityId();
-            } else {
-                for (NodeEntity node : nodeRepo.findAll()) {
-                    if (node.getEntityName() != null && node.getEntityName().equalsIgnoreCase(targetId)) {
-                        targetId = node.getEntityId();
-                        break;
-                    }
-                }
-            }
-        }
-
-        if (targetId==null && request.getQuery()!=null) {
-            String query=request.getQuery().toLowerCase();
-            List<NodeEntity> nodes=nodeRepo.findAll();
-            for (NodeEntity node : nodes) {
-                if (node.getEntityName()!=null && query.contains(node.getEntityName().toLowerCase())) {
-                    targetId=node.getEntityId();
-                    break;
-                } else if (query.contains(node.getEntityId().toLowerCase())) {
-                    targetId=node.getEntityId();
-                    break;
-                }
-            }
-        }
+        String targetId = resolveTargetEntityId(request.getTargetEntityId(), request.getQuery());
 
         String targetStatus=request.getTargetStatus()!=null ? request.getTargetStatus() : "FAILED";
         Map<String, Object> result=reasoningService.run(request.getMaxIterations(), targetId, targetStatus);
@@ -196,35 +196,7 @@ public class CortexController {
     @PostMapping("/reason/stream")
     public ResponseEntity<ReasonDtos.StreamSimulationInitResponse> reasonStream(
             @RequestBody ReasonDtos.ReasonRequest request) {
-        String targetId = request.getTargetEntityId();
-
-        if (targetId != null) {
-            Optional<NodeEntity> nodeOpt = nodeRepo.findByIdOrEntityId(targetId);
-            if (nodeOpt.isPresent()) {
-                targetId = nodeOpt.get().getEntityId();
-            } else {
-                for (NodeEntity node : nodeRepo.findAll()) {
-                    if (node.getEntityName() != null && node.getEntityName().equalsIgnoreCase(targetId)) {
-                        targetId = node.getEntityId();
-                        break;
-                    }
-                }
-            }
-        }
-
-        if (targetId == null && request.getQuery() != null) {
-            String query = request.getQuery().toLowerCase();
-            List<NodeEntity> nodes = nodeRepo.findAll();
-            for (NodeEntity node : nodes) {
-                if (node.getEntityName() != null && query.contains(node.getEntityName().toLowerCase())) {
-                    targetId = node.getEntityId();
-                    break;
-                } else if (query.contains(node.getEntityId().toLowerCase())) {
-                    targetId = node.getEntityId();
-                    break;
-                }
-            }
-        }
+        String targetId = resolveTargetEntityId(request.getTargetEntityId(), request.getQuery());
 
         String targetStatus = request.getTargetStatus() != null ? request.getTargetStatus() : "FAILED";
         int maxIterations = request.getMaxIterations() > 0 ? request.getMaxIterations() : 10;
@@ -262,17 +234,18 @@ public class CortexController {
     @GetMapping("/graph")
     public ResponseEntity<GraphDtos.GraphResponse> getGraph(
             @RequestParam(required = false) String entity_type,
-            @RequestParam(defaultValue = "100") int limit) {
+            @RequestParam(defaultValue = "2000") int limit) {
 
+        int boundedLimit = Math.max(1, Math.min(limit, 10000));
         List<NodeEntity> nodes;
         if (entity_type != null && !entity_type.isBlank()) {
-            nodes = nodeRepo.findByEntityType(entity_type).stream().limit(limit).collect(Collectors.toList());
+            nodes = nodeRepo.findByEntityType(entity_type).stream().limit(boundedLimit).collect(Collectors.toList());
         } else {
-            nodes = nodeRepo.findAll(PageRequest.of(0, limit)).getContent();
+            nodes = nodeRepo.findAll(PageRequest.of(0, boundedLimit)).getContent();
         }
 
         List<String> nodeIds = nodes.stream().map(NodeEntity::getId).collect(Collectors.toList());
-        List<EdgeEntity> edges = edgeRepo.findByNodeIds(nodeIds);
+        List<EdgeEntity> edges = nodeIds.isEmpty() ? List.of() : edgeRepo.findByNodeIds(nodeIds);
 
         return ResponseEntity.ok(new GraphDtos.GraphResponse(
                 nodes.stream().map(this::toNodeDto).collect(Collectors.toList()),
@@ -344,10 +317,23 @@ public class CortexController {
         return ResponseEntity.ok(traversalService.findDependencyPath(from, to));
     }
 
-//    REVERSE DEPENDENCY ANALYSIS
-    @GetMapping({"/analysis/reverse-dependencies/{entity_id}", "/traverse/reverse-dependencies/{entity_id}"})
-    public ResponseEntity<GraphDtos.ReverseDependencyResponse> getReverseDependencies(@PathVariable("entity_id") String entityId) {
-        return ResponseEntity.ok(traversalService.analyzeReverseDependencies(entityId));
+//    DIRECTIONAL DEPENDENCY ANALYSIS (REVERSE / FORWARD)
+    @GetMapping({
+            "/analysis/reverse-dependencies/{entity_id}",
+            "/traverse/reverse-dependencies/{entity_id}",
+            "/analysis/dependencies/{entity_id}",
+            "/traverse/dependencies/{entity_id}"
+    })
+    public ResponseEntity<GraphDtos.ReverseDependencyResponse> getReverseDependencies(
+            @PathVariable("entity_id") String entityId,
+            @RequestParam(value = "direction", defaultValue = "reverse") String direction) {
+        return ResponseEntity.ok(traversalService.analyzeDependencies(entityId, direction));
+    }
+
+    @GetMapping({"/analysis/forward-dependencies/{entity_id}", "/traverse/forward-dependencies/{entity_id}"})
+    public ResponseEntity<GraphDtos.ReverseDependencyResponse> getForwardDependencies(
+            @PathVariable("entity_id") String entityId) {
+        return ResponseEntity.ok(traversalService.analyzeDependencies(entityId, "forward"));
     }
 
 //    CIRCULAR DEPENDENCY DETECTION

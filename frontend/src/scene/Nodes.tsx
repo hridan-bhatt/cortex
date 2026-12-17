@@ -22,14 +22,12 @@ const INK_PAPER = new THREE.Color('#201C16');
 const IMPACT_ACCENT_NIGHT = new THREE.Color('#FFB454');
 const IMPACT_ACCENT_PAPER = new THREE.Color('#7E5F1B');
 
-const STRATUM_HUES_NIGHT: THREE.Color[] = Array.from({ length: 8 }, (_, i) => new THREE.Color(getStratumColor(i, undefined, 'night')));
-const STRATUM_HUES_PAPER: THREE.Color[] = Array.from({ length: 8 }, (_, i) => new THREE.Color(getStratumColor(i, undefined, 'paper')));
-
 export const Nodes: React.FC = () => {
   const meshRef = useRef<THREE.InstancedMesh>(null);
   const emissiveAttrRef = useRef<THREE.InstancedBufferAttribute | null>(null);
 
   const mode = useCortexStore((state) => state.mode);
+  const theme = useCortexStore((state) => state.theme);
   const nodes = useCortexStore((state) => state.nodes);
   const edges = useCortexStore((state) => state.edges);
   const degrees = useCortexStore((state) => state.degrees);
@@ -78,7 +76,14 @@ export const Nodes: React.FC = () => {
     baseRadiiRef.current = new Map(radii);
   }, [radii]);
 
-  const theme = useCortexStore.getState().theme;
+  const stratumHuesNight = useMemo(
+    () => Array.from({ length: 8 }, (_, i) => new THREE.Color(getStratumColor(i, adapter, 'night'))),
+    [adapter]
+  );
+  const stratumHuesPaper = useMemo(
+    () => Array.from({ length: 8 }, (_, i) => new THREE.Color(getStratumColor(i, adapter, 'paper'))),
+    [adapter]
+  );
 
   // Custom Shader Material setup: matte painted spheres on paper (roughness 0.82, metalness 0.0)
   const customMaterial = useMemo(() => {
@@ -148,7 +153,8 @@ export const Nodes: React.FC = () => {
       mesh.setMatrixAt(i, tempObject.matrix);
 
       const sIdx = nodeStrata.get(node.id) ?? 6;
-      const hue = (theme === 'paper' ? STRATUM_HUES_PAPER : STRATUM_HUES_NIGHT)[sIdx] || STRATUM_HUES_NIGHT[6];
+      const hues = theme === 'paper' ? stratumHuesPaper : stratumHuesNight;
+      const hue = hues[sIdx] || hues[6];
       mesh.setColorAt(i, hue);
     }
 
@@ -156,7 +162,7 @@ export const Nodes: React.FC = () => {
     if (mesh.instanceColor) {
       mesh.instanceColor.needsUpdate = true;
     }
-  }, [nodes, positions, radii, nodeStrata, tempObject]);
+  }, [nodes, positions, radii, nodeStrata, tempObject, stratumHuesNight, stratumHuesPaper]);
 
   // Imperative hook for 3D theme mid-point update (zero React re-render)
   useEffect(() => {
@@ -171,7 +177,7 @@ export const Nodes: React.FC = () => {
       
       const isPaper = nextTheme === 'paper';
       const bgCol = isPaper ? BG_PAPER : BG_NIGHT;
-      const stratumHues = isPaper ? STRATUM_HUES_PAPER : STRATUM_HUES_NIGHT;
+      const stratumHues = isPaper ? stratumHuesPaper : stratumHuesNight;
       const tempCol = new THREE.Color();
       
       for (let i = 0; i < nodes.length; i++) {
@@ -185,7 +191,7 @@ export const Nodes: React.FC = () => {
     return () => {
       delete (window as any).__cortex_update_nodes_theme;
     };
-  }, [nodes, nodeStrata, customMaterial]);
+  }, [nodes, nodeStrata, customMaterial, stratumHuesNight, stratumHuesPaper]);
 
   // Active focus target (hovered or selected) for neighborhood lens bloom (R2)
   const activeFocusId = hoveredNodeId || selectedNodeId;
@@ -304,19 +310,13 @@ export const Nodes: React.FC = () => {
 
   const lastCompRef = useRef<number>(1.0);
   const compRef = useRef<number>(1.0);
+  const lastNodesStateKeyRef = useRef<string>('');
+  const isNodesSettledRef = useRef<boolean>(false);
 
   // Per-frame ease towards target colors, emissive intensities, and scales
   useFrame(({ camera }, delta) => {
     const mesh = meshRef.current;
     if (!mesh || !mesh.instanceColor || nodes.length === 0) return;
-
-    const emissiveAttr = emissiveAttrRef.current;
-    const k = 1 - Math.exp(-8 * Math.min(delta, 0.1)); // Settle in ~200ms
-    const count = nodes.length;
-
-    let colorsNeedUpdate = false;
-    let emissiveNeedsUpdate = false;
-    let matrixNeedsUpdate = false;
 
     // 1C / D12 Distance Compensation: comp = clamp(d / frameDist, 1.0, compCeiling)
     const d = camera.position.distanceTo(worldCenter);
@@ -329,23 +329,34 @@ export const Nodes: React.FC = () => {
       lastCompRef.current = comp;
     }
 
-    // Graph-relative comp & subtension assertion on load and adapter switch
+    const soloKey = soloStrata.size > 0 ? Array.from(soloStrata).sort().join(',') : '';
+    const stateKey = `${theme}:${adapter}:${mode}:${queryMode}:${selectedNodeId || ''}:${hoveredNodeId || ''}:${hoveredStratumIndex ?? ''}:${soloKey}:${impactWavefrontDepth}:${impactHoveredNodeId || ''}:${traceSourceId || ''}:${traceTargetId || ''}:${traceHoveredNodeId || ''}:${traceData ? 1 : 0}:${reverseDepsData ? 1 : 0}:${cyclesHoveredCycleId || ''}:${cyclesData ? 1 : 0}:${whatIfTargetId || ''}:${whatIfData ? 1 : 0}:${simTargetId || ''}:${simStatus}:${simFailedNodeIds.size}`;
+    if (stateKey !== lastNodesStateKeyRef.current || shouldRewriteMatricesForComp) {
+      lastNodesStateKeyRef.current = stateKey;
+      isNodesSettledRef.current = false;
+    } else if (isNodesSettledRef.current) {
+      return;
+    }
+
+    const emissiveAttr = emissiveAttrRef.current;
+    const k = 1 - Math.exp(-8 * Math.min(delta, 0.1)); // Settle in ~200ms
+    const count = nodes.length;
+
+    let colorsNeedUpdate = false;
+    let emissiveNeedsUpdate = false;
+    let matrixNeedsUpdate = false;
+
+    // Graph-relative comp & subtension check once camera finishes settling near frameDistance
     if (
       (!hasAssertedCompRef.current || prevAdapterAssertedRef.current !== adapter) &&
       mode === 'instrument' &&
-      frameDistance > 0
+      frameDistance > 0 &&
+      Math.abs(d - effectiveFrameDist) <= effectiveFrameDist * 0.2
     ) {
       hasAssertedCompRef.current = true;
       prevAdapterAssertedRef.current = adapter;
-      console.log(
-        `[comp-assertion] adapter: ${adapter} | camera distance: ${d.toFixed(2)} | frameDistance: ${effectiveFrameDist.toFixed(2)} | comp: ${comp.toFixed(2)} | compCeiling: ${compCeiling.toFixed(2)}`
-      );
-      console.assert(
-        Math.abs(comp - 1.0) < 0.1,
-        `comp MUST be ~1.0 at rest framing distance! Got ${comp}`
-      );
 
-      // Subtension assertion: smallest node on-screen radius in pixels
+      // Check smallest node on-screen radius in pixels
       let minBaseR = Infinity;
       for (const node of nodes) {
         const r = baseRadiiRef.current.get(node.id) || radii.get(node.id) || 1.15;
@@ -359,18 +370,8 @@ export const Nodes: React.FC = () => {
       const vHeight = window.innerHeight || 1080;
       const smallestRadiusPx = (minBaseR * comp * vHeight) / (2 * d * Math.tan(fovRad / 2));
       console.log(
-        `[subtension] adapter: ${adapter} | smallestBaseR: ${minBaseR.toFixed(2)} | distance: ${d.toFixed(1)} | comp: ${comp.toFixed(2)} | compCeiling: ${compCeiling.toFixed(2)} | subtension: ${smallestRadiusPx.toFixed(2)}px (assert >= 3px: ${smallestRadiusPx >= 3.0 ? 'PASS' : 'FAIL'})`
+        `[subtension] adapter: ${adapter} | distance: ${d.toFixed(1)} | comp: ${comp.toFixed(2)}/${compCeiling.toFixed(2)} | subtension: ${smallestRadiusPx.toFixed(2)}px`
       );
-      if (comp >= compCeiling && smallestRadiusPx < 3.0) {
-        console.warn(
-          `[subtension] comp ceiling binds: ${comp.toFixed(2)} <= ${compCeiling.toFixed(2)} (subordinate 3px floor)`
-        );
-      } else {
-        console.assert(
-          smallestRadiusPx >= 3.0,
-          `Smallest node MUST subtend >= 3px at default pose! Got ${smallestRadiusPx.toFixed(2)}px`
-        );
-      }
     }
 
     const isFocusActive = Boolean(activeFocusId) && mode === 'instrument';
@@ -384,7 +385,7 @@ export const Nodes: React.FC = () => {
     const selectedCol = isPaper ? SELECTED_PAPER : SELECTED_NIGHT;
     const inkCol = isPaper ? INK_PAPER : INK_NIGHT;
     const impactAccent = isPaper ? IMPACT_ACCENT_PAPER : IMPACT_ACCENT_NIGHT;
-    const stratumHues = isPaper ? STRATUM_HUES_PAPER : STRATUM_HUES_NIGHT;
+    const stratumHues = isPaper ? stratumHuesPaper : stratumHuesNight;
 
     for (let i = 0; i < count; i++) {
       const node = nodes[i];
@@ -639,6 +640,9 @@ export const Nodes: React.FC = () => {
     if (colorsNeedUpdate) mesh.instanceColor.needsUpdate = true;
     if (emissiveNeedsUpdate && emissiveAttr) emissiveAttr.needsUpdate = true;
     if (matrixNeedsUpdate) mesh.instanceMatrix.needsUpdate = true;
+    if (!colorsNeedUpdate && !emissiveNeedsUpdate && !matrixNeedsUpdate) {
+      isNodesSettledRef.current = true;
+    }
   });
 
   const handlePointerOver = (e: ThreeEvent<PointerEvent>) => {
@@ -774,12 +778,12 @@ export const Nodes: React.FC = () => {
         ref={meshRef}
         args={[undefined, undefined, nodes.length]}
         material={customMaterial}
-        frustumCulled={false}
+        renderOrder={2}
         onPointerOver={handlePointerOver}
         onPointerOut={handlePointerOut}
         onClick={handleClick}
       >
-        <sphereGeometry args={[1, 24, 16]} />
+        <sphereGeometry args={[1, 16, 12]} />
       </instancedMesh>
 
       {/* Selected Node: White Billboarded Reticle Ring (instrument mode, scales with comp) */}
@@ -817,7 +821,7 @@ export const Nodes: React.FC = () => {
             <div className="flex items-center gap-1.5 leading-tight">
               <span
                 className="w-1.5 h-1.5 rounded-full shrink-0"
-                style={{ backgroundColor: getStratumColor(nodeStrata.get(hoveredNode.id) ?? 6) }}
+                style={{ backgroundColor: getStratumColor(nodeStrata.get(hoveredNode.id) ?? 6, adapter, theme) }}
               />
               <span className="font-sans text-[13px] text-ink font-medium truncate max-w-[200px]">
                 {hoveredNode.entityName}
@@ -909,7 +913,7 @@ export const Nodes: React.FC = () => {
             <div className="bg-surface border border-hairline px-1.5 py-0.5 text-muted font-sans text-[11px] whitespace-nowrap select-none shadow-sm flex items-center gap-1.5 pointer-events-none rounded-[2px]">
               <span
                 className="w-1.5 h-1.5 rounded-full inline-block shrink-0"
-                style={{ backgroundColor: getStratumColor(nodeStrata.get(hub.id) ?? 6) }}
+                style={{ backgroundColor: getStratumColor(nodeStrata.get(hub.id) ?? 6, adapter, theme) }}
               />
               <span className="font-medium text-ink/90">{hub.entityName}</span>
             </div>

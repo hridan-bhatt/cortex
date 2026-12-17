@@ -187,8 +187,11 @@ export const ProvenanceStepper: React.FC = () => {
     }
   }
 
+  const hasSceneTarget = Boolean(sourceNode || targetNode);
+
   // World Action: View fiber and ping node
   const handleViewFiber = () => {
+    if (!hasSceneTarget) return;
     const nowSec = performance.now() / 1000;
     soundManager.play('fact');
 
@@ -408,20 +411,30 @@ export const ProvenanceStepper: React.FC = () => {
 
                   {/* World Action: View Fiber */}
                   <div className="pt-1">
-                    <MagneticItem>
-                      <button
-                        type="button"
-                        onClick={handleViewFiber}
-                        className={`flex items-center gap-1.5 px-2.5 py-1 text-[10px] uppercase tracking-wider border rounded-[2px] cursor-pointer transition-all ${
-                          pulseSuccess
-                            ? 'border-stratum3 bg-stratum3/20 text-stratum3'
-                            : 'border-stratum1/50 bg-stratum1/15 hover:bg-stratum1/25 text-stratum1'
-                        }`}
+                    {hasSceneTarget ? (
+                      <MagneticItem>
+                        <button
+                          type="button"
+                          onClick={handleViewFiber}
+                          className={`flex items-center gap-1.5 px-2.5 py-1 text-[10px] uppercase tracking-wider border rounded-[2px] cursor-pointer transition-all ${
+                            pulseSuccess
+                              ? 'border-stratum3 bg-stratum3/20 text-stratum3'
+                              : 'border-stratum1/50 bg-stratum1/15 hover:bg-stratum1/25 text-stratum1'
+                          }`}
+                        >
+                          <Zap className="w-3.5 h-3.5" />
+                          <span>{pulseSuccess ? 'Pulsed Fiber & Pinned Node!' : 'View Fiber in 3D Scene'}</span>
+                        </button>
+                      </MagneticItem>
+                    ) : (
+                      <span
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[10px] uppercase tracking-wider border border-hairline bg-surface2/50 text-faint rounded-[2px] cursor-not-allowed"
+                        title="No 3D edge endpoint is linked to this baseline axiom"
                       >
-                        <Zap className="w-3.5 h-3.5" />
-                        <span>{pulseSuccess ? 'Pulsed Fiber & Pinned Node!' : 'View Fiber in 3D Scene'}</span>
-                      </button>
-                    </MagneticItem>
+                        <Zap className="w-3.5 h-3.5 opacity-50" />
+                        <span>No 3D fiber reference</span>
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>

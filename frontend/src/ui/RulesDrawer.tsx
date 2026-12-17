@@ -1,5 +1,5 @@
-import React, { useEffect } from 'react';
-import { ScrollText, Filter, RefreshCw, Zap, Check } from 'lucide-react';
+import React, { useState, useMemo } from 'react';
+import { ScrollText, Filter, RefreshCw, Zap, Check, Search, X } from 'lucide-react';
 import { useCortexStore } from '../state/store';
 import { MagneticItem } from './useMagnetic';
 import { PanelShell, PanelHeader } from './PanelShell';
@@ -25,22 +25,7 @@ export const RulesDrawer: React.FC = () => {
   const simRulesFired = useCortexStore((state) => state.simRulesFired);
   const selectedRuleFilter = useCortexStore((state) => state.selectedRuleFilter);
   const setSelectedRuleFilter = useCortexStore((state) => state.setSelectedRuleFilter);
-
-  // Close on Escape key
-  useEffect(() => {
-    if (!isRulesDrawerOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setRulesDrawerOpen(false);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isRulesDrawerOpen, setRulesDrawerOpen]);
-
-  if (!isRulesDrawerOpen) {
-    return null;
-  }
+  const [ruleSearch, setRuleSearch] = useState('');
 
   // Calculate firing counts map for O(1) lookups
   const firingCounts: Record<string, number> = {};
@@ -50,7 +35,27 @@ export const RulesDrawer: React.FC = () => {
     }
   }
 
-  const sortedRules = [...rules].sort((a, b) => (a.firingOrder || 0) - (b.firingOrder || 0));
+  const filteredRules = useMemo(() => {
+    const sorted = [...rules].sort((a, b) => (a.firingOrder || 0) - (b.firingOrder || 0));
+    const q = ruleSearch.trim().toLowerCase();
+    if (!q) return sorted;
+    return sorted.filter((r) => {
+      const vocabStr = Object.entries(r.conditionVocab || {})
+        .map(([k, v]) => `${k}:${Array.isArray(v) ? v.join(' ') : String(v)}`)
+        .join(' ')
+        .toLowerCase();
+      return (
+        r.id.toLowerCase().includes(q) ||
+        r.ruleName.toLowerCase().includes(q) ||
+        r.actionType.toLowerCase().includes(q) ||
+        vocabStr.includes(q)
+      );
+    });
+  }, [rules, ruleSearch]);
+
+  if (!isRulesDrawerOpen) {
+    return null;
+  }
 
   return (
     <PanelShell
@@ -73,7 +78,7 @@ export const RulesDrawer: React.FC = () => {
           <MagneticItem>
             <button
               type="button"
-              onClick={() => loadRules()}
+              onClick={() => loadRules(true)}
               title="Refresh rules from backend"
               className="p-1 text-muted hover:text-ink transition-colors cursor-pointer rounded-[2px]"
             >
@@ -82,6 +87,30 @@ export const RulesDrawer: React.FC = () => {
           </MagneticItem>
         }
       />
+
+      {/* Search Input */}
+      <div className="px-3 py-2 border-b border-hairline bg-surface2/30 flex items-center gap-2 shrink-0">
+        <Search className="w-3 h-3 text-muted shrink-0" />
+        <input
+          type="text"
+          value={ruleSearch}
+          onChange={(e) => setRuleSearch(e.target.value)}
+          placeholder="filter rules by name, action, condition…"
+          className="w-full bg-transparent font-mono text-[10px] text-ink placeholder:text-faint focus:outline-none"
+          aria-label="Filter inference rules"
+        />
+        {ruleSearch && (
+          <button
+            type="button"
+            onClick={() => setRuleSearch('')}
+            className="text-muted hover:text-ink cursor-pointer"
+            title="Clear filter"
+            aria-label="Clear filter"
+          >
+            <X className="w-3 h-3" />
+          </button>
+        )}
+      </div>
 
       {/* Active Filter Notification Bar */}
       {selectedRuleFilter && (
@@ -113,7 +142,7 @@ export const RulesDrawer: React.FC = () => {
             <div>{rulesError}</div>
             <button
               type="button"
-              onClick={() => loadRules()}
+              onClick={() => loadRules(true)}
               className="px-2 py-0.5 border border-failure/40 bg-failure/20 hover:bg-failure/30 text-[10px] uppercase tracking-wider cursor-pointer rounded-[2px]"
             >
               Retry
@@ -121,13 +150,13 @@ export const RulesDrawer: React.FC = () => {
           </div>
         )}
 
-        {!rulesLoading && rules.length === 0 && !rulesError && (
+        {!rulesLoading && filteredRules.length === 0 && !rulesError && (
           <div className="py-8 text-center text-muted text-[11px]">
-            No inference rules found.
+            {ruleSearch ? 'No rules match current filter.' : 'No inference rules found.'}
           </div>
         )}
 
-        {sortedRules.map((rule) => {
+        {filteredRules.map((rule) => {
           const isSelected = selectedRuleFilter === rule.id;
           const count = firingCounts[rule.id] || 0;
           const gloss =

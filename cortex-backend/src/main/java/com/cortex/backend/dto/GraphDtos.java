@@ -329,6 +329,7 @@ public class GraphDtos {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public static class ReverseDependencyResponse {
         private PathNodeDto entity;
+        private String direction;
         private int directDependents;
         private int indirectDependents;
         private int totalDependents;
@@ -338,6 +339,8 @@ public class GraphDtos {
 
         public PathNodeDto getEntity() { return entity; }
         public void setEntity(PathNodeDto entity) { this.entity = entity; }
+        public String getDirection() { return direction; }
+        public void setDirection(String direction) { this.direction = direction; }
         public int getDirectDependents() { return directDependents; }
         public void setDirectDependents(int directDependents) { this.directDependents = directDependents; }
         public int getIndirectDependents() { return indirectDependents; }

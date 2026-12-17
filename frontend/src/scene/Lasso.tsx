@@ -82,18 +82,32 @@ const SingleLasso: React.FC<SingleLassoProps> = ({ cycle, index, isHovered, anyH
     return new THREE.TubeGeometry(curve, 64, 0.12, 8, true);
   }, [curve]);
 
-  // Circulating light bead animation along curve: endlessly circulating
+  const tubeMatRef = useRef<THREE.MeshBasicMaterial>(null);
+  const beadMatRef = useRef<THREE.MeshBasicMaterial>(null);
+
+  // Circulating light bead animation along curve: endlessly circulating + dynamic theme tracking
   useFrame((state) => {
     if (!curve || !beadRef.current) return;
     const t = (state.clock.getElapsedTime() * 0.35 + index * 0.25) % 1.0;
     const pt = curve.getPointAt(t);
     beadRef.current.position.copy(pt);
+
+    const isCurPaper = (typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme') === 'paper');
+    const targetLassoColor = isCurPaper ? '#8A6A1F' : '#C9A45C';
+    const targetBeadColor = isCurPaper ? '#4A360E' : '#FFF8E7';
+    if (tubeMatRef.current) {
+      tubeMatRef.current.color.set(targetLassoColor);
+      tubeMatRef.current.blending = isCurPaper ? THREE.NormalBlending : THREE.AdditiveBlending;
+    }
+    if (beadMatRef.current) {
+      beadMatRef.current.color.set(targetBeadColor);
+      beadMatRef.current.blending = isCurPaper ? THREE.NormalBlending : THREE.AdditiveBlending;
+    }
   });
 
   if (!curve || !tubeGeometry) return null;
 
-  const theme = useCortexStore.getState().theme;
-  const isPaper = theme === 'paper';
+  const isPaper = (typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme') === 'paper') || useCortexStore.getState().theme === 'paper';
   const lassoColor = isPaper ? '#8A6A1F' : '#C9A45C';
   const beadColor = isPaper ? '#4A360E' : '#FFF8E7';
   const blending = isPaper ? THREE.NormalBlending : THREE.AdditiveBlending;
@@ -104,6 +118,7 @@ const SingleLasso: React.FC<SingleLassoProps> = ({ cycle, index, isHovered, anyH
       {/* The Lasso Tube: Additive gold on night, Normal-blend #8A6A1F on paper */}
       <mesh geometry={tubeGeometry}>
         <meshBasicMaterial
+          ref={tubeMatRef}
           color={lassoColor}
           transparent
           opacity={isPaper ? Math.min(1.0, targetOpacity * 1.1) : targetOpacity}
@@ -116,6 +131,7 @@ const SingleLasso: React.FC<SingleLassoProps> = ({ cycle, index, isHovered, anyH
       <mesh ref={beadRef}>
         <sphereGeometry args={[0.28, 12, 12]} />
         <meshBasicMaterial
+          ref={beadMatRef}
           color={beadColor}
           transparent
           opacity={isPaper ? Math.min(1.0, targetOpacity * 1.1) : targetOpacity}

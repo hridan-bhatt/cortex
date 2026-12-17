@@ -8,10 +8,14 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 
 @Service
 public class ProvenanceService {
+
+    private static final Pattern EDGE_REF_PATTERN = Pattern.compile("edge:([^\\s|,]+)");
 
     private final FactRepository factRepo;
     private final ProvenanceRepository provRepo;
@@ -69,11 +73,11 @@ public class ProvenanceService {
 
             String sourceData = fact.getSourceData();
             if (sourceData != null && sourceData.contains("edge:")) {
-                try {
-                    String edgeIdStr = sourceData.split("edge:")[1].split("[ |,]")[0];
-                    Optional<EdgeEntity> edgeOpt = edgeRepo.findById(edgeIdStr);
-                    if (edgeOpt.isPresent()) {
-                        EdgeEntity edge = edgeOpt.get();
+                List<Map<String, Object>> edgeList = new ArrayList<>();
+                Matcher matcher = EDGE_REF_PATTERN.matcher(sourceData);
+                while (matcher.find()) {
+                    String edgeIdStr = matcher.group(1);
+                    edgeRepo.findById(edgeIdStr).ifPresent(edge -> {
                         Optional<NodeEntity> sNode = nodeRepo.findById(edge.getSourceId());
                         Optional<NodeEntity> tNode = nodeRepo.findById(edge.getTargetId());
                         Map<String, Object> edgeDetails = new LinkedHashMap<>();
@@ -83,14 +87,59 @@ public class ProvenanceService {
                         edgeDetails.put("evidence_ref", edge.getEvidenceRef());
                         edgeDetails.put("source_entity", sNode.map(NodeEntity::getEntityId).orElse(null));
                         edgeDetails.put("target_entity", tNode.map(NodeEntity::getEntityId).orElse(null));
-                        sourceDataDetails.put("edge_details", edgeDetails);
-                    }
-                } catch (Exception ignored) {}
+                        edgeList.add(edgeDetails);
+                    });
+                }
+                if (!edgeList.isEmpty()) {
+                    sourceDataDetails.put("edge_details", edgeList.get(0));
+                    sourceDataDetails.put("edges", edgeList);
+                }
             }
+
+            List<ReasonDtos.FactDto> consumed = resolveConsumedFacts(fact);
+            response.setConsumedFacts(consumed);
         }
 
         response.setSourceData(sourceDataDetails);
         return response;
+    }
+
+    private List<ReasonDtos.FactDto> resolveConsumedFacts(FactEntity fact) {
+        Map<String, Object> data = fact.getFactData();
+        if (data == null || data.isEmpty()) {
+            return List.of();
+        }
+
+        Set<String> targetEntityIds = new LinkedHashSet<>();
+        Object causedBy = data.get("caused_by");
+        if (causedBy != null) targetEntityIds.add(causedBy.toString());
+        Object entityA = data.get("entity_a");
+        if (entityA != null) targetEntityIds.add(entityA.toString());
+        Object entityB = data.get("entity_b");
+        if (entityB != null) targetEntityIds.add(entityB.toString());
+        Object targetEntityId = data.get("target_entity_id");
+        if (targetEntityId != null) targetEntityIds.add(targetEntityId.toString());
+        Object viaEntityId = data.get("via_entity_id");
+        if (viaEntityId != null) targetEntityIds.add(viaEntityId.toString());
+
+        if (targetEntityIds.isEmpty()) {
+            return List.of();
+        }
+
+        List<FactEntity> allFacts = factRepo.findAll();
+        List<ReasonDtos.FactDto> consumed = new ArrayList<>();
+        Set<String> seenIds = new HashSet<>();
+        for (FactEntity f : allFacts) {
+            if (f.getId().equals(fact.getId()) || !seenIds.add(f.getId())) continue;
+            Map<String, Object> fData = f.getFactData();
+            if (fData == null) continue;
+            Object fEnt = fData.get("entity_id");
+            if (fEnt == null) fEnt = fData.get("medication_id");
+            if (fEnt != null && targetEntityIds.contains(fEnt.toString())) {
+                consumed.add(toFactDto(f));
+            }
+        }
+        return consumed;
     }
 
     private ReasonDtos.FactDto toFactDto(FactEntity f) {
