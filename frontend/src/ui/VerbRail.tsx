@@ -3,6 +3,7 @@ import {
   Compass,
   Zap,
   GitBranch,
+  ArrowLeftRight,
   RefreshCw,
   SlidersHorizontal,
   Activity,
@@ -46,6 +47,13 @@ const VERBS: VerbItem[] = [
     label: 'Trace',
     tooltip: 'dependency path',
     icon: GitBranch,
+    enabled: true,
+  },
+  {
+    id: 'dependencies',
+    label: 'Dependencies',
+    tooltip: 'forward & reverse dependencies',
+    icon: ArrowLeftRight,
     enabled: true,
   },
   {
@@ -144,6 +152,12 @@ export const VerbRail: React.FC = () => {
         resetAllQueryModes();
       } else {
         setQueryMode('trace');
+      }
+    } else if (verbId === 'dependencies') {
+      if (queryMode === 'dependencies') {
+        resetAllQueryModes();
+      } else {
+        setQueryMode('dependencies');
       }
     } else if (verbId === 'cycles') {
       if (queryMode === 'cycles') {

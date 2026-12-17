@@ -706,6 +706,7 @@ export const Fibers: React.FC = () => {
     } else if (
       queryMode === 'impact' ||
       queryMode === 'trace' ||
+      queryMode === 'dependencies' ||
       queryMode === 'cycles' ||
       queryMode === 'whatif' ||
       queryMode === 'simulate'
@@ -723,7 +724,7 @@ export const Fibers: React.FC = () => {
     const restMix = complexityMode === 'min' ? 0.90 : (theme === 'paper' ? 0.30 : 0.62);
     const restGlow = complexityMode === 'min' ? 0.15 : (theme === 'paper' ? 0.0 : 0.45);
 
-    const targetStateKey = `${theme}:${mode}:${queryMode}:${activeNodeId || ''}:${hoveredFiber?.edgeIndex ?? -1}:${cyclesHoveredCycleId || ''}:${traceData?.found ? 't' : ''}:${reverseDepsData ? 'r' : ''}:${simFailedNodeIds.size}:${whatIfData ? 'w' : ''}:${impactData ? 'i' : ''}:${complexityMode}`;
+    const targetStateKey = `${theme}:${mode}:${queryMode}:${activeNodeId || ''}:${hoveredFiber?.edgeIndex ?? -1}:${cyclesHoveredCycleId || ''}:${traceData?.found ? 't' : ''}:${reverseDepsData ? `r:${reverseDepsData.direction || ''}` : ''}:${simFailedNodeIds.size}:${whatIfData ? 'w' : ''}:${impactData ? 'i' : ''}:${complexityMode}`;
     const updateTargets = targetStateKey !== lastTargetStateKeyRef.current;
     if (updateTargets) {
       lastTargetStateKeyRef.current = targetStateKey;
@@ -804,7 +805,7 @@ export const Fibers: React.FC = () => {
           mixBg = isPathFiber ? 0.0 : restMix;
           targetGlowVal = isPathFiber ? (theme === 'paper' ? 0.35 : 1.60) : restGlow;
           targetRiverActive = isPathFiber ? 1.0 : 0.0;
-        } else if (queryMode === 'trace' && reverseDepsData) {
+        } else if (queryMode === 'dependencies' && reverseDepsData) {
           const touchesDep = reverseDepsNodeSet.has(range.sourceId) || reverseDepsNodeSet.has(range.targetId);
           mixBg = touchesDep ? 0.0 : restMix;
           targetGlowVal = touchesDep ? (theme === 'paper' ? 0.35 : 1.60) : restGlow;

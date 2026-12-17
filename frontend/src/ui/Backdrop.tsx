@@ -154,6 +154,7 @@ const ATMOSPHERE_FILTERS: Record<QueryMode, string> = {
   explore: 'none',
   impact: 'sepia(0.06) brightness(1.03)',
   trace: 'hue-rotate(-4deg) contrast(1.03)',
+  dependencies: 'hue-rotate(-4deg) contrast(1.03)',
   cycles: 'hue-rotate(-12deg) saturate(0.95)',
   whatif: 'brightness(1.05) contrast(1.02)',
   simulate: 'brightness(0.95) saturate(0.85)',

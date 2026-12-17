@@ -7,12 +7,33 @@ import { CORTEX_BEZIER } from '../ui/motion';
 export const StrataGuides: React.FC = () => {
   const mode = useCortexStore((state) => state.mode);
   const strataMeta = useCortexStore((state) => state.strataMeta);
+  const positions = useCortexStore((state) => state.positions);
+  const radii = useCortexStore((state) => state.radii);
   const toggleSoloStratum = useCortexStore((state) => state.toggleSoloStratum);
   const complexityMode = useCortexStore((state) => state.complexityMode);
   const hoveredStratumIndex = useCortexStore((state) => state.hoveredStratumIndex);
 
   const [hasEntered, setHasEntered] = useState(false);
   const [entranceDone, setEntranceDone] = useState(false);
+
+  // Align all category badges in one clean vertical column strictly left of the widest stratum
+  const anchorX = useMemo(() => {
+    let minWorldX = Infinity;
+    positions.forEach((pos, id) => {
+      const r = radii.get(id) || 1.2;
+      if (pos.x - r < minWorldX) {
+        minWorldX = pos.x - r;
+      }
+    });
+    if (Number.isFinite(minWorldX)) {
+      return minWorldX - 4;
+    }
+    let maxHalf = 26;
+    for (const meta of strataMeta) {
+      if (meta.bandWidth / 2 > maxHalf) maxHalf = meta.bandWidth / 2;
+    }
+    return -(maxHalf + 4);
+  }, [positions, radii, strataMeta]);
 
   // Compute bottom-to-top rank (lowest y in 3D = rank 0)
   const bottomToTopRankMap = useMemo(() => {
@@ -50,7 +71,7 @@ export const StrataGuides: React.FC = () => {
     <group>
       {/* Hairline lineSegments geometry completely removed per Fix B */}
 
-      {/* Screen-space HTML labels at right of left band edge without clipping under VerbRail */}
+      {/* Screen-space HTML labels aligned strictly left of the widest stratum */}
       {strataMeta.map((meta) => {
         const color = getStratumColor(meta.stratumIndex);
         const isHoveredBand = hoveredStratumIndex === meta.stratumIndex;
@@ -64,7 +85,7 @@ export const StrataGuides: React.FC = () => {
         return (
           <Html
             key={meta.stratumIndex}
-            position={[-Math.min(meta.bandWidth / 2 + 1.2, 26), meta.y, 0]}
+            position={[anchorX, meta.y, 0]}
             transform={false}
             zIndexRange={[10, 0]}
             style={{

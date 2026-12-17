@@ -14,6 +14,7 @@ export const Palette: React.FC = () => {
   const queryMode = useCortexStore((state) => state.queryMode);
   const traceSourceId = useCortexStore((state) => state.traceSourceId);
   const setTraceSourceId = useCortexStore((state) => state.setTraceSourceId);
+  const setDepsTargetId = useCortexStore((state) => state.setDepsTargetId);
   const isPaletteOpen = useCortexStore((state) => state.isPaletteOpen);
   const setPaletteOpen = useCortexStore((state) => state.setPaletteOpen);
   const searchIndex = useCortexStore((state) => state.searchIndex);
@@ -121,6 +122,8 @@ export const Palette: React.FC = () => {
         } else {
           runTrace(traceSourceId, id);
         }
+      } else if (queryMode === 'dependencies') {
+        setDepsTargetId(id);
       } else {
         setSelectedNodeId(id);
       }

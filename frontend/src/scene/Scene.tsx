@@ -150,7 +150,12 @@ const CameraController: React.FC = () => {
   const simFailedNodeIds = useCortexStore((state) => state.simFailedNodeIds);
   const setSelectedNodeId = useCortexStore((state) => state.setSelectedNodeId);
   const clearImpact = useCortexStore((state) => state.clearImpact);
+  const frameDistance = useCortexStore((state) => state.frameDistance);
   const setFrameDistance = useCortexStore((state) => state.setFrameDistance);
+
+  const maxZoomDistance = frameDistance > 0
+    ? Math.min(340, Math.max(220, Math.round(frameDistance * 1.25)))
+    : 320;
 
 
   // Phase 1 Search & Fly-To
@@ -272,25 +277,41 @@ const CameraController: React.FC = () => {
     const centerZ = (minZ + maxZ) / 2;
 
     const fovRad = (45 * Math.PI) / 180;
-    const aspect = size.width / (size.height || 1);
     const isHospital = adapter === 'hospital';
+    const isFullWorld = posList.length >= Math.max(1, positions.size - 1);
+    const isDesktop = size.width >= 960;
 
-    const distH = (height * (isHospital ? 1.25 : 1.1)) / (2 * Math.tan(fovRad / 2));
-    const distW = (width * (isHospital ? 1.25 : 1.1)) / (2 * Math.tan(fovRad / 2) * aspect);
-    const dist = isHospital ? Math.max(distH, distW) : Math.max(distH, distW, 140);
+    // Reserve left space for VerbRail (56px) + i..viii category column (~225px), and right space for 360px Inspector
+    const leftPadPx = isDesktop ? (isFullWorld ? 298 : 160) : 56;
+    const rightPadPx = isDesktop
+      ? (isFullWorld || queryMode === 'impact' ? 368 : 80)
+      : 24;
+    const usableWidth = Math.max(size.width - leftPadPx - rightPadPx, size.width * 0.42);
+    const usableHeight = Math.max(size.height - 110, size.height * 0.72);
+    const usableAspect = usableWidth / (usableHeight || 1);
 
+    const distH = (height * (isHospital ? 1.25 : 1.12)) / (2 * Math.tan(fovRad / 2));
+    const distW = (width * (isHospital ? 1.25 : 1.14)) / (2 * Math.tan(fovRad / 2) * usableAspect);
+    const dist = isHospital ? Math.max(distH, distW) : Math.max(distH, distW, 145);
+
+    // Shift look target so the graph sits cleanly between left category labels and right Inspector
+    const zoneCenterPx = (leftPadPx + (size.width - rightPadPx)) / 2;
+    const deltaPx = zoneCenterPx - size.width / 2;
+    const worldPerPx = (2 * dist * Math.tan(fovRad / 2)) / (size.height || 900);
+    const lookX = centerX - deltaPx * worldPerPx;
+
+    const endLook = new THREE.Vector3(lookX, centerY, centerZ);
     const endCam = isHospital
       ? new THREE.Vector3(
-          centerX + 0.12 * width,
+          lookX + 0.10 * width,
           centerY + 0.08 * height,
           centerZ + dist
         )
       : new THREE.Vector3(
-          centerX + 0.18 * width,
-          centerY + 0.35 * height + 20,
+          lookX + 0.08 * width,
+          centerY + 0.14 * height + 8,
           centerZ + dist
         );
-    const endLook = new THREE.Vector3(centerX, centerY, centerZ);
     const frameDistance = endCam.distanceTo(endLook);
 
     const diagonal = Math.sqrt(width * width + height * height + Math.max(maxZ - minZ, 0) ** 2);
@@ -600,8 +621,11 @@ const CameraController: React.FC = () => {
     const targetPos = positions.get(targetId);
     if (!targetNode || !targetPos) return;
 
-    // Immediately ensure selectedNodeId is set to targetId so inspector opens and lens activates without delay
-    setSelectedNodeId(targetId);
+    // Only select node for right Inspector when in explore or impact mode
+    const activeQueryMode = useCortexStore.getState().queryMode;
+    if (activeQueryMode === 'explore' || activeQueryMode === 'impact') {
+      setSelectedNodeId(targetId);
+    }
 
     // Compute degree-1 neighborhood radius
     const neighbors = adjacency.get(targetId) || [];
@@ -627,7 +651,9 @@ const CameraController: React.FC = () => {
     if (currentDir.lengthSq() < 0.001) {
       currentDir.set(0.18, 0.35, 1.0);
     }
-    const rawTargetCam = targetLook.clone().add(currentDir.multiplyScalar(contextDist));
+    currentDir.normalize();
+    const clampedContextDist = Math.min(contextDist, maxZoomDistance);
+    const rawTargetCam = targetLook.clone().add(currentDir.multiplyScalar(clampedContextDist));
     const isBadNum = (v: number) => isNaN(v) || !Number.isFinite(v);
     const targetCam = (isBadNum(rawTargetCam.x) || isBadNum(rawTargetCam.y) || isBadNum(rawTargetCam.z))
       ? new THREE.Vector3(targetPos.x + 18, targetPos.y + 12, targetPos.z + 50)
@@ -701,7 +727,9 @@ const CameraController: React.FC = () => {
       const newTgt = P.clone().add(currTgt.clone().sub(P).multiplyScalar(f));
 
       const dist = newCam.distanceTo(newTgt);
-      const clampedDist = THREE.MathUtils.clamp(dist, 14, 440);
+      const fd = useCortexStore.getState().frameDistance;
+      const wheelMaxDist = fd > 0 ? Math.min(340, Math.max(220, Math.round(fd * 1.25))) : 320;
+      const clampedDist = THREE.MathUtils.clamp(dist, 14, wheelMaxDist);
       const scaleAdj = clampedDist / (dist || 1);
 
       goalCamPos.current.copy(P.clone().add(currCam.clone().sub(P).multiplyScalar(f * scaleAdj)));
@@ -735,6 +763,8 @@ const CameraController: React.FC = () => {
           } else {
             st.clearTrace();
           }
+        } else if (st.queryMode === 'dependencies') {
+          st.clearDependencies();
         } else if (st.queryMode === 'cycles') {
           st.clearCycles();
         } else if (st.queryMode === 'whatif') {
@@ -884,7 +914,7 @@ const CameraController: React.FC = () => {
       enableZoom={false} // Custom zoom-to-cursor engine handles zoom
       enablePan
       minDistance={14}
-      maxDistance={440}
+      maxDistance={maxZoomDistance}
       maxPolarAngle={1.45}
       autoRotate={false}
     />
@@ -1062,8 +1092,12 @@ export const Scene: React.FC = () => {
           if (mode === 'instrument') {
             const st = useCortexStore.getState();
             if (st.queryMode === 'trace') {
-              if (st.traceData || st.reverseDepsData || st.traceError || st.reverseDepsError) {
+              if (st.traceData || st.traceError) {
                 st.clearTrace();
+              }
+            } else if (st.queryMode === 'dependencies') {
+              if (st.depsTargetId || st.reverseDepsData || st.reverseDepsError) {
+                st.clearDependencies();
               }
             } else if (st.queryMode === 'cycles') {
               st.clearCycles();

@@ -4,6 +4,7 @@ import {
   Compass,
   Zap,
   GitBranch,
+  ArrowLeftRight,
   RefreshCw,
   SlidersHorizontal,
   Activity,
@@ -72,6 +73,11 @@ export const HelpOverlay: React.FC = () => {
       icon: GitBranch,
       name: 'trace',
       desc: 'find shortest dependency path between two entities',
+    },
+    {
+      icon: ArrowLeftRight,
+      name: 'dependencies',
+      desc: 'inspect forward and reverse dependencies of an entity',
     },
     {
       icon: RefreshCw,
@@ -147,7 +153,7 @@ export const HelpOverlay: React.FC = () => {
                   className="help-stagger-item flex items-center gap-2.5 py-0.5"
                 >
                   <Icon className="w-3.5 h-3.5 text-muted shrink-0" strokeWidth={1.5} />
-                  <span className="font-mono text-[11px] text-ink font-medium w-16 shrink-0">
+                  <span className="font-mono text-[11px] text-ink font-medium w-24 shrink-0">
                     {v.name}
                   </span>
                   <span className="text-faint text-[10px]">—</span>

@@ -9,6 +9,7 @@ import { ComplexityDial } from './ui/ComplexityDial';
 import { Inspector } from './ui/Inspector';
 import { ImpactHud } from './ui/ImpactHud';
 import { TraceHud } from './ui/TraceHud';
+import { DependenciesHud } from './ui/DependenciesHud';
 import { CyclesHud } from './ui/CyclesHud';
 import { WhatIfHud } from './ui/WhatIfHud';
 import { SimConsole } from './ui/SimConsole';
@@ -176,6 +177,7 @@ export const App: React.FC = () => {
           <Inspector />
           <ImpactHud />
           <TraceHud />
+          <DependenciesHud />
           <CyclesHud />
           <WhatIfHud />
           <SimConsole />

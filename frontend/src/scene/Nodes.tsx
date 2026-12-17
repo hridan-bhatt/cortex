@@ -205,14 +205,16 @@ export const Nodes: React.FC = () => {
   const impactWavefrontDepth = useCortexStore((state) => state.impactWavefrontDepth);
   const impactHoveredNodeId = useCortexStore((state) => state.impactHoveredNodeId);
 
-  // Trace state
+  // Trace & Dependencies state
   const traceSourceId = useCortexStore((state) => state.traceSourceId);
   const traceTargetId = useCortexStore((state) => state.traceTargetId);
   const traceData = useCortexStore((state) => state.traceData);
   const traceHoveredNodeId = useCortexStore((state) => state.traceHoveredNodeId);
+  const depsTargetId = useCortexStore((state) => state.depsTargetId);
   const reverseDepsData = useCortexStore((state) => state.reverseDepsData);
   const setTraceSourceId = useCortexStore((state) => state.setTraceSourceId);
   const setTraceTargetId = useCortexStore((state) => state.setTraceTargetId);
+  const setDepsTargetId = useCortexStore((state) => state.setDepsTargetId);
 
   // Cycles state
   const cyclesData = useCortexStore((state) => state.cyclesData);
@@ -330,7 +332,7 @@ export const Nodes: React.FC = () => {
     }
 
     const soloKey = soloStrata.size > 0 ? Array.from(soloStrata).sort().join(',') : '';
-    const stateKey = `${theme}:${adapter}:${mode}:${queryMode}:${selectedNodeId || ''}:${hoveredNodeId || ''}:${hoveredStratumIndex ?? ''}:${soloKey}:${impactWavefrontDepth}:${impactHoveredNodeId || ''}:${traceSourceId || ''}:${traceTargetId || ''}:${traceHoveredNodeId || ''}:${traceData ? 1 : 0}:${reverseDepsData ? 1 : 0}:${cyclesHoveredCycleId || ''}:${cyclesData ? 1 : 0}:${whatIfTargetId || ''}:${whatIfData ? 1 : 0}:${simTargetId || ''}:${simStatus}:${simFailedNodeIds.size}`;
+    const stateKey = `${theme}:${adapter}:${mode}:${queryMode}:${selectedNodeId || ''}:${hoveredNodeId || ''}:${hoveredStratumIndex ?? ''}:${soloKey}:${impactWavefrontDepth}:${impactHoveredNodeId || ''}:${traceSourceId || ''}:${traceTargetId || ''}:${traceHoveredNodeId || ''}:${traceData ? 1 : 0}:${depsTargetId || ''}:${reverseDepsData ? 1 : 0}:${reverseDepsData?.direction || ''}:${cyclesHoveredCycleId || ''}:${cyclesData ? 1 : 0}:${whatIfTargetId || ''}:${whatIfData ? 1 : 0}:${simTargetId || ''}:${simStatus}:${simFailedNodeIds.size}`;
     if (stateKey !== lastNodesStateKeyRef.current || shouldRewriteMatricesForComp) {
       lastNodesStateKeyRef.current = stateKey;
       isNodesSettledRef.current = false;
@@ -430,8 +432,8 @@ export const Nodes: React.FC = () => {
           targetEmissive = isPaper ? 0.01 : 0.16;
           targetScale = 1.0;
         }
-      } else if (queryMode === 'trace' && reverseDepsData) {
-        const isTarget = node.id === traceSourceId || node.id === reverseDepsData.entity?.id;
+      } else if (queryMode === 'dependencies' && reverseDepsData) {
+        const isTarget = node.id === depsTargetId || node.id === reverseDepsData.entity?.id;
         const depDepth = reverseDepsNodeMap.get(node.id);
         const isDep = depDepth !== undefined;
 
@@ -446,6 +448,21 @@ export const Nodes: React.FC = () => {
         } else {
           targetColor.copy(baseHue).lerp(bgCol, 0.40);
           targetEmissive = isPaper ? 0.01 : 0.16;
+          targetScale = 1.0;
+        }
+      } else if (queryMode === 'dependencies' && depsTargetId) {
+        const isTarget = node.id === depsTargetId;
+        if (isTarget) {
+          targetColor.copy(selectedCol);
+          targetEmissive = isPaper ? 0.50 : 1.2;
+          targetScale = 1.1;
+        } else if (isHovered) {
+          targetColor.copy(baseHue);
+          targetEmissive = isPaper ? 0.35 : 1.0;
+          targetScale = 1.08;
+        } else {
+          targetColor.copy(baseHue);
+          targetEmissive = isPaper ? 0.02 : 0.30;
           targetScale = 1.0;
         }
       } else if (queryMode === 'trace' && traceSourceId) {
@@ -654,6 +671,7 @@ export const Nodes: React.FC = () => {
       const isCrosshair =
         queryMode === 'impact' ||
         queryMode === 'trace' ||
+        queryMode === 'dependencies' ||
         queryMode === 'whatif' ||
         queryMode === 'simulate';
       document.body.style.cursor = isCrosshair ? 'crosshair' : 'pointer';
@@ -697,6 +715,11 @@ export const Nodes: React.FC = () => {
           runTrace(srcId, id);
         }
         return; // Inspector does NOT open in trace mode!
+      }
+
+      if (queryMode === 'dependencies') {
+        setDepsTargetId(id);
+        return; // Inspector does NOT open in dependencies mode!
       }
 
       if (queryMode === 'whatif') {
@@ -862,7 +885,7 @@ export const Nodes: React.FC = () => {
       })}
 
       {/* Selected Node Label */}
-      {selectedNode && selectedPos && selectedNode.id !== hoveredNodeId && mode === 'instrument' && queryMode !== 'trace' && (
+      {selectedNode && selectedPos && selectedNode.id !== hoveredNodeId && mode === 'instrument' && queryMode !== 'trace' && queryMode !== 'dependencies' && (
         <Html
           position={[selectedPos.x, selectedPos.y + selectedRadius + 1.4, selectedPos.z]}
           center
@@ -890,6 +913,28 @@ export const Nodes: React.FC = () => {
             >
               <div className="bg-surface border border-selected/40 px-1.5 py-0.5 text-ink font-mono text-[10px] tracking-[0.18em] uppercase whitespace-nowrap shadow-sm select-none rounded-[2px]">
                 source
+              </div>
+            </Html>
+          );
+        })()
+      )}
+
+      {/* Dependencies Target Fixed Label */}
+      {queryMode === 'dependencies' && depsTargetId && mode === 'instrument' && (
+        (() => {
+          const tgtNode = nodes.find((n) => n.id === depsTargetId);
+          const tgtPos = positions.get(depsTargetId);
+          const tgtR = baseRadiiRef.current.get(depsTargetId) || radii.get(depsTargetId) || 1.15;
+          if (!tgtPos) return null;
+          return (
+            <Html
+              position={[tgtPos.x, tgtPos.y + tgtR + 1.2, tgtPos.z]}
+              center
+              transform={false}
+              style={{ pointerEvents: 'none' }}
+            >
+              <div className="bg-surface border border-selected/40 px-1.5 py-0.5 text-ink font-mono text-[10px] tracking-[0.12em] whitespace-nowrap shadow-sm select-none rounded-[2px]">
+                {tgtNode?.entityName || 'target'}
               </div>
             </Html>
           );

@@ -1,13 +1,9 @@
 import React, { useMemo, useRef, useEffect, useState } from 'react';
-import { Zap, Activity } from 'lucide-react';
 import { gsap, DURATION, CORTEX_EASE } from './motion';
 import { useCortexStore } from '../state/store';
 import { NodeDto } from '../api/types';
 import { getStratumColor } from '../domain/strata';
-import { useImpactRunner } from './ImpactHud';
-import { useTraceRunner } from './useTraceRunner';
-import { useSimulateRunner } from './useSimulateRunner';
-import { PanelShell, PanelHeader, PanelStat, PanelActionButton } from './PanelShell';
+import { PanelShell, PanelHeader, PanelStat } from './PanelShell';
 
 
 export const Inspector: React.FC = () => {
@@ -18,9 +14,6 @@ export const Inspector: React.FC = () => {
   const edges = useCortexStore((state) => state.edges);
   const degrees = useCortexStore((state) => state.degrees);
   const nodeStrata = useCortexStore((state) => state.nodeStrata);
-  const { runImpact } = useImpactRunner();
-  const { runReverseDeps } = useTraceRunner();
-  const { runSimulate } = useSimulateRunner();
 
   const contentRef = useRef<HTMLDivElement>(null);
 
@@ -179,27 +172,7 @@ export const Inspector: React.FC = () => {
               <PanelStat value={nodeDegree.total} label="total deg" />
             </div>
 
-            {/* Section 3: Action rows (run impact & run reverse deps & simulate failure) */}
-            <div className="inspector-section space-y-1.5">
-              <PanelActionButton
-                icon={<Zap className="w-3.5 h-3.5 text-accent" />}
-                label="run impact"
-                onClick={() => runImpact(selectedNode.id)}
-              />
-              <PanelActionButton
-                icon={<Zap className="w-3.5 h-3.5 text-accent" />}
-                label="run dependencies"
-                onClick={() => runReverseDeps(selectedNode.id, 'reverse')}
-              />
-              <PanelActionButton
-                icon={<Activity className="w-3.5 h-3.5 text-failure" />}
-                label="simulate failure"
-                onClick={() => runSimulate(selectedNode.id)}
-                className="hover:border-failure hover:text-failure"
-              />
-            </div>
-
-          {/* Section 4: PROPERTIES section */}
+          {/* Section 3: PROPERTIES section */}
           <div className="inspector-section">
             <div className="font-mono text-[10px] tracking-[0.18em] text-faint uppercase mb-1.5">
               PROPERTIES

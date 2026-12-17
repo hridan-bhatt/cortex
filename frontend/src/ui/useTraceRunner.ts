@@ -15,6 +15,7 @@ export function useTraceRunner() {
   const setReverseDepsData = useCortexStore((state) => state.setReverseDepsData);
   const setReverseDepsError = useCortexStore((state) => state.setReverseDepsError);
   const setReverseDepsLoading = useCortexStore((state) => state.setReverseDepsLoading);
+  const setDepsTargetId = useCortexStore((state) => state.setDepsTargetId);
   const setDepsDirection = useCortexStore((state) => state.setDepsDirection);
 
   const runTrace = useCallback(async (sourceNodeId: string, targetNodeId: string) => {
@@ -82,8 +83,9 @@ export function useTraceRunner() {
     const targetNode = nodes.find((n) => n.id === targetNodeId);
     if (!targetNode) return;
 
-    setQueryMode('trace');
-    setTraceSourceId(targetNodeId);
+    setQueryMode('dependencies');
+    setDepsTargetId(targetNodeId);
+    setTraceSourceId(null);
     setTraceTargetId(null);
     setTraceData(null);
     setDepsDirection(direction);
@@ -141,7 +143,7 @@ export function useTraceRunner() {
     };
 
     await executeDepsQuery(targetNode, false);
-  }, [nodes, setQueryMode, setTraceSourceId, setTraceTargetId, setTraceData, setDepsDirection, setReverseDepsLoading, setReverseDepsError, setReverseDepsData]);
+  }, [nodes, setQueryMode, setDepsTargetId, setTraceSourceId, setTraceTargetId, setTraceData, setDepsDirection, setReverseDepsLoading, setReverseDepsError, setReverseDepsData]);
 
   return { runTrace, runReverseDeps, runDependencies: runReverseDeps };
 }

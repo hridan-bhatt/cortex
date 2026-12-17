@@ -15,6 +15,7 @@ export const ComplexityDial: React.FC = () => {
   const traceError = useCortexStore((state) => state.traceError);
   const reverseDepsData = useCortexStore((state) => state.reverseDepsData);
   const reverseDepsError = useCortexStore((state) => state.reverseDepsError);
+  const depsTargetId = useCortexStore((state) => state.depsTargetId);
   const cyclesData = useCortexStore((state) => state.cyclesData);
   const cyclesError = useCortexStore((state) => state.cyclesError);
   const whatIfData = useCortexStore((state) => state.whatIfData);
@@ -34,7 +35,8 @@ export const ComplexityDial: React.FC = () => {
     queryMode === 'simulate' && (simStatus !== 'idle' || simEvents.length > 0);
   const isBottomHudOpen =
     (queryMode === 'impact' && Boolean(impactData || impactError)) ||
-    (queryMode === 'trace' && Boolean(traceData || reverseDepsData || traceError || reverseDepsError)) ||
+    (queryMode === 'trace' && Boolean(traceData || traceError)) ||
+    (queryMode === 'dependencies' && Boolean(depsTargetId || reverseDepsData || reverseDepsError)) ||
     (queryMode === 'cycles' && Boolean(cyclesData || cyclesError)) ||
     (queryMode === 'whatif' && Boolean(whatIfData || whatIfError));
 

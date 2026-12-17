@@ -12,10 +12,6 @@ export const TraceHud: React.FC = () => {
   const traceData = useCortexStore((state) => state.traceData);
   const traceError = useCortexStore((state) => state.traceError);
   const traceLoading = useCortexStore((state) => state.traceLoading);
-  const reverseDepsData = useCortexStore((state) => state.reverseDepsData);
-  const reverseDepsError = useCortexStore((state) => state.reverseDepsError);
-  const reverseDepsLoading = useCortexStore((state) => state.reverseDepsLoading);
-  const depsDirection = useCortexStore((state) => state.depsDirection);
   const setTraceHoveredNodeId = useCortexStore((state) => state.setTraceHoveredNodeId);
   const clearTrace = useCortexStore((state) => state.clearTrace);
   const setPingNodeId = useCortexStore((state) => state.setPingNodeId);
@@ -62,7 +58,7 @@ export const TraceHud: React.FC = () => {
         );
       }
     }
-  }, [traceData?.from, traceData?.to, reverseDepsData?.entity?.id, reverseDepsData?.direction]);
+  }, [traceData?.from, traceData?.to]);
 
   const handleClose = () => {
     if (containerRef.current) {
@@ -86,8 +82,7 @@ export const TraceHud: React.FC = () => {
   }
 
   // Readable inline errors
-  const activeError = traceError || reverseDepsError;
-  if (activeError) {
+  if (traceError) {
     return (
       <PanelShell
         ref={containerRef}
@@ -99,7 +94,7 @@ export const TraceHud: React.FC = () => {
       >
         <div className="flex items-center justify-between">
           <span className="font-mono text-[11px] text-amber-500 tracking-tight truncate">
-            {activeError}
+            {traceError}
           </span>
           <button
             type="button"
@@ -115,10 +110,10 @@ export const TraceHud: React.FC = () => {
   }
 
   // If in trace mode but waiting for selection
-  if (!traceData && !reverseDepsData) {
+  if (!traceData) {
     let hintText = 'trace — select a source';
-    if (traceLoading || reverseDepsLoading) {
-      hintText = traceLoading ? 'tracing dependency path…' : 'querying dependencies…';
+    if (traceLoading) {
+      hintText = 'tracing dependency path…';
     } else if (traceSourceId) {
       const srcNode = nodes.find((n) => n.id === traceSourceId);
       hintText = `trace — select a target (from ${srcNode?.entityName || 'source'})`;
@@ -132,132 +127,6 @@ export const TraceHud: React.FC = () => {
           </span>
         </div>
       </div>
-    );
-  }
-
-  // DEPENDENCIES VIEW (REVERSE / FORWARD TOGGLE)
-  if (reverseDepsData) {
-    const rootName = reverseDepsData.entity?.entityName || 'Entity';
-    const rootEntityId = reverseDepsData.entity?.id || traceSourceId;
-    const activeDirection = reverseDepsData.direction || depsDirection || 'reverse';
-    const isForward = activeDirection === 'forward';
-
-    return (
-      <PanelShell
-        ref={containerRef}
-        id="trace-reverse-hud"
-        testId="trace-hud"
-        ariaLabel="Dependencies HUD"
-        variant="hud-bottom"
-        isOpen={true}
-        onClose={handleClose}
-        escPriority={50}
-      >
-        <PanelHeader
-          title={
-            <div ref={headerRef} className="flex items-center min-w-0">
-              <span className="header-letter text-muted whitespace-pre shrink-0">dependencies — </span>
-              <span className="header-letter text-ink font-medium truncate">{rootName}</span>
-            </div>
-          }
-          onClose={handleClose}
-          closeTitle="Close dependencies HUD"
-        />
-
-        <div ref={bodyRef} className="p-3">
-          {/* Direction Toggle: Reverse (who uses X) vs Forward (what X uses) */}
-          <div className="flex items-center justify-between gap-2 pb-2 mb-1 border-b border-hairline">
-            <div
-              className="inline-flex items-center bg-surface2 border border-hairline rounded-[2px] p-0.5"
-              role="group"
-              aria-label="Dependency direction"
-            >
-              <button
-                type="button"
-                disabled={reverseDepsLoading}
-                onClick={() => rootEntityId && activeDirection !== 'reverse' && runDependencies(rootEntityId, 'reverse')}
-                className={`px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider rounded-[2px] transition-colors cursor-pointer ${
-                  !isForward
-                    ? 'bg-surface text-ink border border-hairline shadow-sm'
-                    : 'text-muted hover:text-ink border border-transparent'
-                }`}
-                title={`Entities that depend on ${rootName}`}
-              >
-                reverse
-              </button>
-              <button
-                type="button"
-                disabled={reverseDepsLoading}
-                onClick={() => rootEntityId && activeDirection !== 'forward' && runDependencies(rootEntityId, 'forward')}
-                className={`px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider rounded-[2px] transition-colors cursor-pointer ${
-                  isForward
-                    ? 'bg-surface text-ink border border-hairline shadow-sm'
-                    : 'text-muted hover:text-ink border border-transparent'
-                }`}
-                title={`Entities and libraries that ${rootName} relies on`}
-              >
-                forward
-              </button>
-            </div>
-            <span className="font-mono text-[10px] text-faint truncate">
-              {reverseDepsLoading
-                ? 'updating…'
-                : isForward
-                ? `what ${rootName} relies on`
-                : `who depends on ${rootName}`}
-            </span>
-          </div>
-
-          {/* Dependencies Stat Anatomy */}
-          <div className="py-2">
-            <div className="font-mono text-[28px] text-ink font-medium leading-none">
-              {reverseDepsData.totalDependents}
-            </div>
-            <div className="font-mono text-[10px] text-muted uppercase tracking-[0.18em] mt-1">
-              {isForward ? 'total dependencies' : 'total dependents'} (direct {reverseDepsData.directDependents} · indirect {reverseDepsData.indirectDependents})
-            </div>
-          </div>
-
-          {reverseDepsData.totalDependents === 0 ? (
-            <div className="py-4 text-center border-t border-hairline">
-              <div className="font-mono text-[11px] text-muted tracking-tight">
-                {isForward ? 'zero dependencies · leaf entity' : 'zero dependents · root entity'}
-              </div>
-            </div>
-          ) : (
-            <div className="max-h-[34vh] overflow-y-auto space-y-0.5 border-t border-hairline pt-1.5">
-              {reverseDepsData.dependents.map((dep, idx) => {
-              const matchedNode = nodes.find(
-                (n) => n.id === dep.id || n.id === dep.nodeId || n.entityName === dep.entityName || n.entityId === dep.entityId
-              );
-
-              return (
-                <div
-                  key={`${dep.id}-${idx}`}
-                  onMouseEnter={() => matchedNode && setTraceHoveredNodeId(matchedNode.id)}
-                  onMouseLeave={() => setTraceHoveredNodeId(null)}
-                  onClick={() => matchedNode && setPingNodeId(matchedNode.id)}
-                  className="hud-row font-mono text-[11px] py-1.5 px-2 text-muted hover:text-ink hover:bg-surface2/80 transition-colors cursor-pointer border-b border-hairline last:border-b-0 rounded-[2px]"
-                >
-                  <div className="flex items-center gap-1.5 truncate">
-                    <span className="text-accent font-medium shrink-0">d{dep.depth || 1}</span>
-                    <span className="text-faint">·</span>
-                    <span className="text-ink truncate">{dep.entityName}</span>
-                    <span className="text-faint">·</span>
-                    <span className="text-muted shrink-0 lowercase">{dep.relationshipType?.toLowerCase()}</span>
-                  </div>
-                  {dep.evidenceRef && (
-                    <div className="text-faint text-[10px] pl-5 truncate mt-0.5">
-                      {dep.evidenceRef}
-                    </div>
-                  )}
-                </div>
-              );
-              })}
-            </div>
-          )}
-        </div>
-      </PanelShell>
     );
   }
 

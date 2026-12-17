@@ -139,6 +139,7 @@ export const Cursor: React.FC = () => {
   const isCrosshair =
     queryMode === 'impact' ||
     queryMode === 'trace' ||
+    queryMode === 'dependencies' ||
     queryMode === 'whatif' ||
     queryMode === 'cycles' ||
     queryMode === 'simulate';

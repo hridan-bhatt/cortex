@@ -52,7 +52,7 @@ export interface ImpactResponse {
   impactedCount: number;
 }
 
-export type QueryMode = 'explore' | 'impact' | 'trace' | 'cycles' | 'whatif' | 'simulate';
+export type QueryMode = 'explore' | 'impact' | 'trace' | 'dependencies' | 'cycles' | 'whatif' | 'simulate';
 export type ComplexityMode = 'min' | 'std' | 'max';
 
 
@@ -203,6 +203,7 @@ interface CortexState {
   reverseDepsData: ReverseDependencyResponse | null;
   reverseDepsError: string | null;
   reverseDepsLoading: boolean;
+  depsTargetId: string | null;
   depsDirection: DependencyDirection;
   setTraceSourceId: (id: string | null) => void;
   setTraceTargetId: (id: string | null) => void;
@@ -213,8 +214,10 @@ interface CortexState {
   setReverseDepsData: (data: ReverseDependencyResponse | null) => void;
   setReverseDepsError: (error: string | null) => void;
   setReverseDepsLoading: (loading: boolean) => void;
+  setDepsTargetId: (id: string | null) => void;
   setDepsDirection: (direction: DependencyDirection) => void;
   clearTrace: () => void;
+  clearDependencies: () => void;
 
   // Cycles State & Actions
   cyclesData: CircularDependencyResponse | null;
@@ -706,6 +709,7 @@ export const useCortexStore = create<CortexState>((set, get) => ({
       reverseDepsData: null,
       reverseDepsError: null,
       reverseDepsLoading: false,
+      depsTargetId: null,
       depsDirection: 'reverse',
       cyclesData: null,
       cyclesError: null,
@@ -745,6 +749,7 @@ export const useCortexStore = create<CortexState>((set, get) => ({
   reverseDepsData: null,
   reverseDepsError: null,
   reverseDepsLoading: false,
+  depsTargetId: null,
   depsDirection: 'reverse',
   setTraceSourceId: (traceSourceId) => set({ traceSourceId }),
   setTraceTargetId: (traceTargetId) => set({ traceTargetId }),
@@ -755,6 +760,14 @@ export const useCortexStore = create<CortexState>((set, get) => ({
   setReverseDepsData: (reverseDepsData) => set({ reverseDepsData }),
   setReverseDepsError: (reverseDepsError) => set({ reverseDepsError }),
   setReverseDepsLoading: (reverseDepsLoading) => set({ reverseDepsLoading }),
+  setDepsTargetId: (depsTargetId) => set({
+    depsTargetId,
+    reverseDepsData: null,
+    reverseDepsError: null,
+    reverseDepsLoading: false,
+    traceHoveredNodeId: null,
+    bracketTarget: null,
+  }),
   setDepsDirection: (depsDirection) => set({ depsDirection }),
   clearTrace: () => set({
     queryMode: 'explore',
@@ -765,10 +778,17 @@ export const useCortexStore = create<CortexState>((set, get) => ({
     traceError: null,
     traceLoading: false,
     traceHoveredNodeId: null,
+    hoveredFiber: null,
+  }),
+  clearDependencies: () => set({
+    queryMode: 'explore',
+    bracketTarget: null,
+    depsTargetId: null,
     reverseDepsData: null,
     reverseDepsError: null,
     reverseDepsLoading: false,
     depsDirection: 'reverse',
+    traceHoveredNodeId: null,
     hoveredFiber: null,
   }),
 
@@ -1052,6 +1072,7 @@ export const useCortexStore = create<CortexState>((set, get) => ({
     reverseDepsData: null,
     reverseDepsError: null,
     reverseDepsLoading: false,
+    depsTargetId: null,
     depsDirection: 'reverse',
     cyclesData: null,
     cyclesError: null,
