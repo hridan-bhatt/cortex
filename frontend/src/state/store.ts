@@ -275,6 +275,11 @@ interface CortexState {
   simSelectedFactId: string | null;
   simEvidenceData: EvidenceResponse | null;
   simEvidenceLoading: boolean;
+  fiberFocus: {
+    nodeIds: string[];
+    edges: Array<{ sourceId: string; targetId: string }>;
+    timestamp: number;
+  } | null;
 
   setSimStatus: (status: 'idle' | 'streaming' | 'fixpoint' | 'complete' | 'replaying' | 'error') => void;
   setSimTarget: (targetId: string | null, targetName?: string | null, simId?: string | null) => void;
@@ -285,6 +290,7 @@ interface CortexState {
   setSimSelectedFactId: (factId: string | null) => void;
   setSimEvidenceData: (data: EvidenceResponse | null) => void;
   setSimEvidenceLoading: (loading: boolean) => void;
+  setFiberFocus: (focus: { nodeIds: string[]; edges: Array<{ sourceId: string; targetId: string }> } | null) => void;
   clearSimulation: () => void;
 
   // Inference Rules State & Actions
@@ -497,8 +503,15 @@ export const useCortexStore = create<CortexState>((set, get) => ({
   scaleFactor: 1.0,
   compCeiling: 2.3,
 
+  fiberFocus: null,
   hoveredFiber: null,
   setHoveredFiber: (hoveredFiber) => set({ hoveredFiber }),
+  setFiberFocus: (focus) =>
+    set({
+      fiberFocus: focus
+        ? { nodeIds: focus.nodeIds, edges: focus.edges, timestamp: performance.now() }
+        : null,
+    }),
 
   // Phase 1 Search & Fly-To
   isPaletteOpen: false,
@@ -720,6 +733,7 @@ export const useCortexStore = create<CortexState>((set, get) => ({
       whatIfData: null,
       whatIfError: null,
       whatIfLoading: false,
+      fiberFocus: null,
       hoveredFiber: null,
     });
   },
@@ -1007,6 +1021,7 @@ export const useCortexStore = create<CortexState>((set, get) => ({
       simSelectedFactId: null,
       simEvidenceData: null,
       simEvidenceLoading: false,
+      fiberFocus: null,
       hoveredFiber: null,
       selectedRuleFilter: null,
       simScrubIndex: null,
@@ -1096,6 +1111,7 @@ export const useCortexStore = create<CortexState>((set, get) => ({
     simSelectedFactId: null,
     simEvidenceData: null,
     simEvidenceLoading: false,
+    fiberFocus: null,
     hoveredFiber: null,
     simScrubIndex: null,
   }),

@@ -52,6 +52,8 @@ export const SimConsole: React.FC = () => {
 
   const simScrubIndex = useCortexStore((state) => state.simScrubIndex);
   const scrubSimulationTo = useCortexStore((state) => state.scrubSimulationTo);
+  const fiberFocus = useCortexStore((state) => state.fiberFocus);
+  const setFiberFocus = useCortexStore((state) => state.setFiberFocus);
 
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
@@ -77,19 +79,23 @@ export const SimConsole: React.FC = () => {
     }
   }, [simScrubIndex]);
 
-  // Esc key restores live fixpoint state when scrubbed
+  // Esc key restores live fixpoint state when scrubbed or exits zoomed fiberFocus first
   useEffect(() => {
-    if (simScrubIndex === null) return;
+    if (simScrubIndex === null && !fiberFocus) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        scrubSimulationTo(null);
+        if (fiberFocus) {
+          setFiberFocus(null);
+        } else {
+          scrubSimulationTo(null);
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown, true);
     return () => window.removeEventListener('keydown', handleKeyDown, true);
-  }, [simScrubIndex, scrubSimulationTo]);
+  }, [simScrubIndex, scrubSimulationTo, fiberFocus, setFiberFocus]);
 
   const updateScrubFromPointer = (clientX: number) => {
     if (!trackRef.current || simEvents.length === 0) return;
@@ -643,6 +649,11 @@ export const SimConsole: React.FC = () => {
                           simEvidenceData?.fact?.entityId ||
                           'Target Node'}
                       </div>
+                      {simEvidenceData?.fact?.factData?.via_entity_id && (
+                        <div className="text-[10px] text-muted pt-0.5">
+                          via {String(simEvidenceData.fact.factData.via_entity_id).split('.').pop()}
+                        </div>
+                      )}
                       {simEvidenceData?.fact?.factData?.reason && (
                         <div className="text-[10px] text-accent pt-0.5">
                           {simEvidenceData.fact.factData.reason}
@@ -656,10 +667,21 @@ export const SimConsole: React.FC = () => {
                         <div className="font-semibold text-stratum1">
                           {simEvidenceData.ruleFired.rule_name || simEvidenceData.ruleFired.id}
                         </div>
-                        {simEvidenceData.sourceData?.edge_details?.evidence_ref && (
-                          <div className="text-faint text-[9px] pt-0.5">
-                            source: {simEvidenceData.sourceData.edge_details.evidence_ref}
+                        {Array.isArray(simEvidenceData.sourceData?.edges) && simEvidenceData.sourceData.edges.length > 0 ? (
+                          <div className="space-y-0.5 pt-0.5">
+                            {simEvidenceData.sourceData.edges.map((ed: any, idx: number) => (
+                              <div key={ed?.id || idx} className="text-faint text-[9px]">
+                                {String(ed?.source_entity || '').split('.').pop()} &rarr; {String(ed?.target_entity || '').split('.').pop()}
+                                {ed?.evidence_ref ? ` (${ed.evidence_ref})` : ''}
+                              </div>
+                            ))}
                           </div>
+                        ) : (
+                          simEvidenceData.sourceData?.edge_details?.evidence_ref && (
+                            <div className="text-faint text-[9px] pt-0.5">
+                              source: {simEvidenceData.sourceData.edge_details.evidence_ref}
+                            </div>
+                          )
                         )}
                       </div>
                     )}
@@ -679,6 +701,12 @@ export const SimConsole: React.FC = () => {
                             </div>
                             {stepItem.rule && (
                               <div className="text-ink">{stepItem.rule}</div>
+                            )}
+                            {stepItem.source && stepItem.target && (
+                              <div className="text-ink text-[9px]">
+                                {String(stepItem.source).split('.').pop()} &rarr; {String(stepItem.target).split('.').pop()}
+                                {stepItem.evidence_ref ? ` (${stepItem.evidence_ref})` : ''}
+                              </div>
                             )}
                             {stepItem.relationship && (
                               <div className="text-muted text-[9px]">

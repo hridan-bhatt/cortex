@@ -145,6 +145,7 @@ const CameraController: React.FC = () => {
   const whatIfData = useCortexStore((state) => state.whatIfData);
   const queryMode = useCortexStore((state) => state.queryMode);
   const simTargetId = useCortexStore((state) => state.simTargetId);
+  const fiberFocus = useCortexStore((state) => state.fiberFocus);
   const setSelectedNodeId = useCortexStore((state) => state.setSelectedNodeId);
   const clearImpact = useCortexStore((state) => state.clearImpact);
   const frameDistance = useCortexStore((state) => state.frameDistance);
@@ -177,6 +178,8 @@ const CameraController: React.FC = () => {
   const prevAdapterRef = useRef<string>(adapter);
   const prevQueryModeRef = useRef<string>(queryMode);
   const prevSimTargetRef = useRef<string | null>(simTargetId);
+  const lastHandledFiberFocusRef = useRef<number>(0);
+  const prevFiberFocusRef = useRef<typeof fiberFocus>(fiberFocus);
   const lastHandledFlyToRef = useRef<number>(0);
   const lastWorldFramingRef = useRef<number>(0);
 
@@ -617,6 +620,79 @@ const CameraController: React.FC = () => {
     }
   }, [simTargetId, queryMode, mode, positions, size.width, size.height, setPingNodeId]);
 
+  // 4g. Provenance "View Fiber(s) in 3D Scene": tightly frame focused sphere(s) & link(s) above SimConsole, restore on dismiss
+  useEffect(() => {
+    const prevFocus = prevFiberFocusRef.current;
+    prevFiberFocusRef.current = fiberFocus;
+
+    if (mode !== 'instrument' || positions.size === 0) return;
+
+    if (fiberFocus && fiberFocus.timestamp !== lastHandledFiberFocusRef.current) {
+      lastHandledFiberFocusRef.current = fiberFocus.timestamp;
+      const focusPosList = fiberFocus.nodeIds
+        .map((id) => positions.get(id))
+        .filter((p): p is { x: number; y: number; z: number } => Boolean(p));
+
+      if (focusPosList.length === 0) return;
+
+      let minX = Infinity, maxX = -Infinity;
+      let minY = Infinity, maxY = -Infinity;
+      let minZ = Infinity, maxZ = -Infinity;
+      for (const p of focusPosList) {
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+        if (p.z < minZ) minZ = p.z;
+        if (p.z > maxZ) maxZ = p.z;
+      }
+
+      const w = Math.max(maxX - minX, 12);
+      const h = Math.max(maxY - minY, 12);
+      const halfDepth = Math.max(maxZ - minZ, 0) / 2;
+      const cX = (minX + maxX) / 2;
+      const cY = (minY + maxY) / 2;
+      const cZ = (minZ + maxZ) / 2;
+
+      const fovRad = (45 * Math.PI) / 180;
+      const isDesktop = size.width >= 960;
+      const leftPadPx = isDesktop ? 220 : 56;
+      const rightPadPx = isDesktop ? 48 : 24;
+      const topPadPx = 76;
+      const bottomPadPx = queryMode === 'simulate' ? 280 : 54;
+
+      const usableW = Math.max(size.width - leftPadPx - rightPadPx, 200);
+      const usableH = Math.max(size.height - topPadPx - bottomPadPx, 200);
+      const usableAspect = usableW / usableH;
+      const heightScale = (size.height || 900) / usableH;
+
+      const distH = (h * 1.65 * heightScale) / (2 * Math.tan(fovRad / 2));
+      const distW = (w * 1.55) / (2 * Math.tan(fovRad / 2) * usableAspect);
+      const dist = Math.max(distH, distW, 48) + halfDepth;
+
+      const worldPerPx = (2 * dist * Math.tan(fovRad / 2)) / (size.height || 900);
+      const deltaPx = (leftPadPx + (size.width - rightPadPx)) / 2 - size.width / 2;
+      const lX = cX - deltaPx * worldPerPx;
+
+      let lY = cY;
+      if (queryMode === 'simulate') {
+        const zoneCenterYPx = (topPadPx + (size.height - bottomPadPx)) / 2;
+        const deltaPy = zoneCenterYPx - size.height / 2;
+        lY = cY + deltaPy * worldPerPx;
+      }
+
+      const endLook = new THREE.Vector3(lX, lY, cZ);
+      const endCam = new THREE.Vector3(lX + 0.08 * w, lY + 0.12 * h + 6, cZ + dist);
+      triggerGlide(endCam, endLook, 900);
+    } else if (prevFocus && !fiberFocus && queryMode === 'simulate') {
+      const allPos = Array.from(positions.values());
+      const pose = computeFramingPose(allPos);
+      if (pose) {
+        triggerGlide(pose.endCam, pose.endLook, 900);
+      }
+    }
+  }, [fiberFocus, queryMode, mode, positions, size.width, size.height]);
+
   // 5. Select Re-Target Rule (fixes the yank):
 
   // Selecting a node eases controls.target to it over 600ms ONLY IF the node sits outside central 60% of viewport
@@ -892,6 +968,9 @@ const CameraController: React.FC = () => {
       if (mode !== 'instrument') return;
 
       if (e.key === 'f' || e.key === 'F') {
+        if (useCortexStore.getState().fiberFocus) {
+          useCortexStore.getState().setFiberFocus(null);
+        }
         const allPos = Array.from(positions.values());
         const pose = computeFramingPose(allPos);
         if (pose) {
@@ -1221,7 +1300,9 @@ export const Scene: React.FC = () => {
                 st.clearWhatIf();
               }
             } else if (st.queryMode === 'simulate') {
-              if (st.simStatus !== 'idle' || st.simEvents.length > 0) {
+              if (st.fiberFocus) {
+                st.setFiberFocus(null);
+              } else if (st.simStatus !== 'idle' || st.simEvents.length > 0) {
                 st.clearSimulation();
               }
             } else if (st.queryMode === 'impact' || st.impactData !== null) {

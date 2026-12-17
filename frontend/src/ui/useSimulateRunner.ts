@@ -385,6 +385,7 @@ export function useSimulateRunner() {
       simStats: null,
       simError: null,
       simEvents: [],
+      fiberFocus: null,
     });
 
     const currentNodes = useCortexStore.getState().nodes;

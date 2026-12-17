@@ -34,18 +34,16 @@ export const ProvenanceStepper: React.FC = () => {
   const simFailedEntities = useCortexStore((state) => state.simFailedEntities);
   const nodes = useCortexStore((state) => state.nodes);
   const edges = useCortexStore((state) => state.edges);
-  const triggerFlyTo = useCortexStore((state) => state.triggerFlyTo);
   const setPingNodeId = useCortexStore((state) => state.setPingNodeId);
+  const setFiberFocus = useCortexStore((state) => state.setFiberFocus);
 
   // Chain walking navigation stack
   const [navStack, setNavStack] = useState<NavigationFrame[]>([]);
-  const [pulseSuccess, setPulseSuccess] = useState(false);
 
   // Reset navigation stack when modal opens/closes
   useEffect(() => {
     if (!simSelectedFactId) {
       setNavStack([]);
-      setPulseSuccess(false);
     }
   }, [simSelectedFactId]);
 
@@ -151,6 +149,18 @@ export const ProvenanceStepper: React.FC = () => {
   const ruleFired = simEvidenceData?.ruleFired;
   const sourceData = simEvidenceData?.sourceData || {};
   const edgeDetails = sourceData.edge_details;
+  const rawEdges: any[] =
+    Array.isArray(sourceData.edges) && sourceData.edges.length > 0
+      ? sourceData.edges
+      : edgeDetails
+      ? [edgeDetails]
+      : [];
+
+  const shortName = (val?: string | null) => (val ? val.split('.').pop() || val : '');
+  const isTransitive = fact?.factType === 'TRANSITIVE_DEPENDENCY' || Boolean(factData.via_entity_id);
+  const transSource = shortName(factData.source_entity_id);
+  const transVia = shortName(factData.via_entity_id);
+  const transTarget = shortName(factData.target_entity_id);
 
   const entityName =
     factData.entity_name ||
@@ -158,60 +168,65 @@ export const ProvenanceStepper: React.FC = () => {
     fact?.entityId ||
     (isSeed ? simTargetName : 'Target Entity');
 
-  // Find matched edge and nodes in 3D graph
-  let matchedEdge: EdgeDto | undefined = undefined;
-  let sourceNode: NodeDto | undefined = undefined;
-  let targetNode: NodeDto | undefined = undefined;
+  // Resolve all referenced edges (both hops for transitive facts, single hop otherwise) to 3D graph nodes
+  const resolveNodeByRef = (ref?: string): NodeDto | undefined => {
+    if (!ref) return undefined;
+    return nodes.find((n) => n.entityId === ref || n.entityName === ref || n.id === ref);
+  };
 
-  if (edgeDetails) {
-    if (edgeDetails.id) {
-      matchedEdge = edges.find((e) => e.id === edgeDetails.id);
-    }
-    if (matchedEdge) {
-      const edge = matchedEdge;
-      sourceNode = nodes.find((n) => n.id === edge.sourceId);
-      targetNode = nodes.find((n) => n.id === edge.targetId);
-    } else {
-      sourceNode = nodes.find(
-        (n) =>
-          n.entityId === edgeDetails.source_entity ||
-          n.entityName === edgeDetails.source_entity ||
-          n.id === edgeDetails.source_entity
-      );
-      targetNode = nodes.find(
-        (n) =>
-          n.entityId === edgeDetails.target_entity ||
-          n.entityName === edgeDetails.target_entity ||
-          n.id === edgeDetails.target_entity
-      );
-    }
-  }
+  const resolvedSceneEdges = rawEdges.map((ed) => {
+    const matchedEdge: EdgeDto | undefined = ed?.id ? edges.find((e) => e.id === ed.id) : undefined;
+    const srcNode = matchedEdge
+      ? nodes.find((n) => n.id === matchedEdge.sourceId)
+      : resolveNodeByRef(ed?.source_entity);
+    const tgtNode = matchedEdge
+      ? nodes.find((n) => n.id === matchedEdge.targetId)
+      : resolveNodeByRef(ed?.target_entity);
+    return { ed, srcNode, tgtNode };
+  });
 
-  const hasSceneTarget = Boolean(sourceNode || targetNode);
+  const hasSceneTarget = resolvedSceneEdges.some((item) => item.srcNode || item.tgtNode);
 
-  // World Action: View fiber and ping node
+  // World Action: close modal, zoom onto the focused sphere(s) & fiber(s), highlight them distinctly, and pulse
   const handleViewFiber = () => {
     if (!hasSceneTarget) return;
     const nowSec = performance.now() / 1000;
     soundManager.play('fact');
 
-    if (sourceNode && targetNode) {
-      triggerGlobalHopPulse(sourceNode.id, targetNode.id, nowSec);
-      triggerGlobalFiberPulse(targetNode.id, nowSec);
-      triggerFlyTo(targetNode.id);
-      setPingNodeId(targetNode.id);
-    } else if (targetNode) {
-      triggerGlobalFiberPulse(targetNode.id, nowSec);
-      triggerFlyTo(targetNode.id);
-      setPingNodeId(targetNode.id);
-    } else if (sourceNode) {
-      triggerGlobalFiberPulse(sourceNode.id, nowSec);
-      triggerFlyTo(sourceNode.id);
-      setPingNodeId(sourceNode.id);
+    const focusNodeIds = new Set<string>();
+    const edgePairs: Array<{ sourceId: string; targetId: string }> = [];
+    let focusNodeId: string | null = null;
+
+    resolvedSceneEdges.forEach(({ srcNode, tgtNode }) => {
+      if (srcNode) focusNodeIds.add(srcNode.id);
+      if (tgtNode) focusNodeIds.add(tgtNode.id);
+      if (srcNode && tgtNode) {
+        edgePairs.push({ sourceId: srcNode.id, targetId: tgtNode.id });
+        triggerGlobalHopPulse(srcNode.id, tgtNode.id, nowSec);
+        triggerGlobalFiberPulse(tgtNode.id, nowSec);
+        focusNodeId = tgtNode.id;
+      } else if (tgtNode) {
+        triggerGlobalFiberPulse(tgtNode.id, nowSec);
+        focusNodeId = tgtNode.id;
+      } else if (srcNode) {
+        triggerGlobalFiberPulse(srcNode.id, nowSec);
+        focusNodeId = srcNode.id;
+      }
+    });
+
+    if (focusNodeIds.size > 0) {
+      setFiberFocus({
+        nodeIds: Array.from(focusNodeIds),
+        edges: edgePairs,
+      });
     }
 
-    setPulseSuccess(true);
-    setTimeout(() => setPulseSuccess(false), 2000);
+    if (focusNodeId) {
+      setPingNodeId(focusNodeId);
+    }
+
+    // Dismiss the overlay so the user immediately sees the zoomed & highlighted fiber(s) in the 3D codebase
+    setSimSelectedFactId(null);
   };
 
   // Identify premise facts from caused_by or evidenceChain
@@ -342,40 +357,56 @@ export const ProvenanceStepper: React.FC = () => {
                   1
                 </div>
                 <div className="text-[10px] uppercase tracking-[0.18em] text-muted font-medium">
-                  Initial Condition / Premise
+                  {isTransitive ? '2-Hop Dependency Chain' : 'Initial Condition / Premise'}
                 </div>
-                <div className="p-2.5 bg-surface2/40 border border-hairline rounded-[2px] space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-ink font-medium">
-                      {causedBy ? causedBy.split('.').pop() : 'Prior Failure Observed'}
-                    </span>
-                    <span className="text-[9px] text-failure px-1.5 py-0.2 border border-failure/30 bg-failure/10 rounded-[2px]">
-                      {evidenceChain[0]?.status || 'FAILED'}
-                    </span>
-                  </div>
-                  {causedBy && (
-                    <div className="text-[10px] text-faint break-all">
-                      {causedBy}
+                {isTransitive ? (
+                  <div className="p-2.5 bg-surface2/40 border border-hairline rounded-[2px] space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-ink font-medium">
+                        {transSource} &rarr; {transVia} &rarr; {transTarget}
+                      </span>
+                      <span className="text-[9px] text-stratum1 px-1.5 py-0.2 border border-stratum1/30 bg-stratum1/10 rounded-[2px] shrink-0">
+                        TRANSITIVE
+                      </span>
                     </div>
-                  )}
+                    <div className="text-[10px] text-muted">
+                      Intermediate link through <strong className="text-ink">{transVia}</strong>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="p-2.5 bg-surface2/40 border border-hairline rounded-[2px] space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-ink font-medium">
+                        {causedBy ? causedBy.split('.').pop() : 'Prior Failure Observed'}
+                      </span>
+                      <span className="text-[9px] text-failure px-1.5 py-0.2 border border-failure/30 bg-failure/10 rounded-[2px]">
+                        {evidenceChain[0]?.status || 'FAILED'}
+                      </span>
+                    </div>
+                    {causedBy && (
+                      <div className="text-[10px] text-faint break-all">
+                        {causedBy}
+                      </div>
+                    )}
 
-                  {/* Premise Walk Trigger Button */}
-                  {(premiseMatch || isTargetPremise) && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handleWalkToFact(
-                          premiseMatch?.factId || 'fact-target',
-                          causedBy?.split('.').pop() || 'Premise'
-                        )
-                      }
-                      className="mt-1 flex items-center gap-1.5 px-2 py-1 text-[10px] border border-stratum1/40 bg-stratum1/10 hover:bg-stratum1/20 text-stratum1 rounded-[2px] cursor-pointer transition-colors"
-                    >
-                      <span>Walk premise chain</span>
-                      <ExternalLink className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
+                    {/* Premise Walk Trigger Button */}
+                    {(premiseMatch || isTargetPremise) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleWalkToFact(
+                            premiseMatch?.factId || 'fact-target',
+                            causedBy?.split('.').pop() || 'Premise'
+                          )
+                        }
+                        className="mt-1 flex items-center gap-1.5 px-2 py-1 text-[10px] border border-stratum1/40 bg-stratum1/10 hover:bg-stratum1/20 text-stratum1 rounded-[2px] cursor-pointer transition-colors"
+                      >
+                        <span>Walk premise chain</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Step 2: Source Evidence & Graph Link */}
@@ -384,28 +415,45 @@ export const ProvenanceStepper: React.FC = () => {
                   2
                 </div>
                 <div className="text-[10px] uppercase tracking-[0.18em] text-muted font-medium">
-                  Source Evidence & Fiber Link
+                  {rawEdges.length > 1 ? 'Source Evidence & Fiber Links' : 'Source Evidence & Fiber Link'}
                 </div>
                 <div className="p-2.5 bg-surface2/40 border border-hairline rounded-[2px] space-y-2">
-                  <div className="flex items-center justify-between">
+                  {rawEdges.length > 0 ? (
+                    <div className="space-y-2">
+                      {rawEdges.map((ed, idx) => (
+                        <div
+                          key={ed?.id || idx}
+                          className={idx > 0 ? 'pt-2 border-t border-hairline/60 space-y-1' : 'space-y-1'}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 text-ink font-mono text-[11px] min-w-0">
+                              <Code2 className="w-3.5 h-3.5 text-stratum2 shrink-0" />
+                              <span className="truncate">
+                                {rawEdges.length > 1 ? `Hop ${idx + 1}: ` : ''}
+                                {ed?.evidence_ref || 'Source Code AST Reference'}
+                              </span>
+                            </div>
+                            {ed?.confidence && (
+                              <span className="text-[9px] text-muted shrink-0">
+                                confidence: {Math.round(ed.confidence * 100)}%
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="text-[10px] text-muted flex items-center gap-1.5 flex-wrap">
+                            <span>rel: <strong className="text-ink">{ed?.relationship_type}</strong></span>
+                            <span>·</span>
+                            <span className="truncate text-ink">{shortName(ed?.source_entity)}</span>
+                            <span>&rarr;</span>
+                            <span className="truncate text-ink">{shortName(ed?.target_entity)}</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
                     <div className="flex items-center gap-1.5 text-ink font-mono text-[11px]">
                       <Code2 className="w-3.5 h-3.5 text-stratum2" />
-                      <span>{edgeDetails?.evidence_ref || 'Source Code AST Reference'}</span>
-                    </div>
-                    {edgeDetails?.confidence && (
-                      <span className="text-[9px] text-muted">
-                        confidence: {Math.round(edgeDetails.confidence * 100)}%
-                      </span>
-                    )}
-                  </div>
-
-                  {edgeDetails && (
-                    <div className="text-[10px] text-muted flex items-center gap-1.5 flex-wrap">
-                      <span>rel: <strong className="text-ink">{edgeDetails.relationship_type}</strong></span>
-                      <span>·</span>
-                      <span className="truncate">source: {edgeDetails.source_entity?.split('.').pop()}</span>
-                      <span>&rarr;</span>
-                      <span className="truncate">target: {edgeDetails.target_entity?.split('.').pop()}</span>
+                      <span>Source Code AST Reference</span>
                     </div>
                   )}
 
@@ -416,14 +464,10 @@ export const ProvenanceStepper: React.FC = () => {
                         <button
                           type="button"
                           onClick={handleViewFiber}
-                          className={`flex items-center gap-1.5 px-2.5 py-1 text-[10px] uppercase tracking-wider border rounded-[2px] cursor-pointer transition-all ${
-                            pulseSuccess
-                              ? 'border-stratum3 bg-stratum3/20 text-stratum3'
-                              : 'border-stratum1/50 bg-stratum1/15 hover:bg-stratum1/25 text-stratum1'
-                          }`}
+                          className="flex items-center gap-1.5 px-2.5 py-1 text-[10px] uppercase tracking-wider border border-stratum1/50 bg-stratum1/15 hover:bg-stratum1/25 text-stratum1 rounded-[2px] cursor-pointer transition-all"
                         >
                           <Zap className="w-3.5 h-3.5" />
-                          <span>{pulseSuccess ? 'Pulsed Fiber & Pinned Node!' : 'View Fiber in 3D Scene'}</span>
+                          <span>{rawEdges.length > 1 ? 'View Fibers in 3D Scene' : 'View Fiber in 3D Scene'}</span>
                         </button>
                       </MagneticItem>
                     ) : (
@@ -490,11 +534,15 @@ export const ProvenanceStepper: React.FC = () => {
                     </span>
                   </div>
 
-                  {factData.reason && (
+                  {factData.reason ? (
                     <p className="font-sans text-[12px] text-muted leading-relaxed">
                       {factData.reason}
                     </p>
-                  )}
+                  ) : isTransitive && transSource && transVia && transTarget ? (
+                    <p className="font-sans text-[12px] text-muted leading-relaxed">
+                      {transSource} directly depends on {transVia}, and {transVia} directly depends on {transTarget} — so {transSource} indirectly depends on {transTarget}.
+                    </p>
+                  ) : null}
                 </div>
               </div>
             </div>

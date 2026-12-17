@@ -21,6 +21,8 @@ const INK_NIGHT = new THREE.Color('#EAEDF4');
 const INK_PAPER = new THREE.Color('#201C16');
 const IMPACT_ACCENT_NIGHT = new THREE.Color('#FFB454');
 const IMPACT_ACCENT_PAPER = new THREE.Color('#7E5F1B');
+const FIBER_FOCUS_NIGHT = new THREE.Color('#22D3EE');
+const FIBER_FOCUS_PAPER = new THREE.Color('#0284C7');
 
 export const Nodes: React.FC = () => {
   const meshRef = useRef<THREE.InstancedMesh>(null);
@@ -228,6 +230,11 @@ export const Nodes: React.FC = () => {
   const simStatus = useCortexStore((state) => state.simStatus);
   const simTargetId = useCortexStore((state) => state.simTargetId);
   const simFailedNodeIds = useCortexStore((state) => state.simFailedNodeIds);
+  const fiberFocus = useCortexStore((state) => state.fiberFocus);
+
+  const fiberFocusNodeSet = useMemo(() => {
+    return new Set<string>(fiberFocus?.nodeIds || []);
+  }, [fiberFocus]);
 
 
   // Fast path lookup
@@ -332,7 +339,7 @@ export const Nodes: React.FC = () => {
     }
 
     const soloKey = soloStrata.size > 0 ? Array.from(soloStrata).sort().join(',') : '';
-    const stateKey = `${theme}:${adapter}:${mode}:${queryMode}:${selectedNodeId || ''}:${hoveredNodeId || ''}:${hoveredStratumIndex ?? ''}:${soloKey}:${impactWavefrontDepth}:${impactHoveredNodeId || ''}:${traceSourceId || ''}:${traceTargetId || ''}:${traceHoveredNodeId || ''}:${traceData ? 1 : 0}:${depsTargetId || ''}:${reverseDepsData ? 1 : 0}:${reverseDepsData?.direction || ''}:${cyclesHoveredCycleId || ''}:${cyclesData ? 1 : 0}:${whatIfTargetId || ''}:${whatIfData ? 1 : 0}:${simTargetId || ''}:${simStatus}:${simFailedNodeIds.size}`;
+    const stateKey = `${theme}:${adapter}:${mode}:${queryMode}:${selectedNodeId || ''}:${hoveredNodeId || ''}:${hoveredStratumIndex ?? ''}:${soloKey}:${impactWavefrontDepth}:${impactHoveredNodeId || ''}:${traceSourceId || ''}:${traceTargetId || ''}:${traceHoveredNodeId || ''}:${traceData ? 1 : 0}:${depsTargetId || ''}:${reverseDepsData ? 1 : 0}:${reverseDepsData?.direction || ''}:${cyclesHoveredCycleId || ''}:${cyclesData ? 1 : 0}:${whatIfTargetId || ''}:${whatIfData ? 1 : 0}:${simTargetId || ''}:${simStatus}:${simFailedNodeIds.size}:${fiberFocus?.timestamp || 0}`;
     if (stateKey !== lastNodesStateKeyRef.current || shouldRewriteMatricesForComp) {
       lastNodesStateKeyRef.current = stateKey;
       isNodesSettledRef.current = false;
@@ -387,6 +394,7 @@ export const Nodes: React.FC = () => {
     const selectedCol = isPaper ? SELECTED_PAPER : SELECTED_NIGHT;
     const inkCol = isPaper ? INK_PAPER : INK_NIGHT;
     const impactAccent = isPaper ? IMPACT_ACCENT_PAPER : IMPACT_ACCENT_NIGHT;
+    const fiberFocusCol = isPaper ? FIBER_FOCUS_PAPER : FIBER_FOCUS_NIGHT;
     const stratumHues = isPaper ? stratumHuesPaper : stratumHuesNight;
 
     for (let i = 0; i < count; i++) {
@@ -525,10 +533,20 @@ export const Nodes: React.FC = () => {
           targetScale = 1.0;
         }
       } else if (queryMode === 'simulate') {
+        const hasFiberFocus = fiberFocusNodeSet.size > 0;
+        const isFiberEndpoint = fiberFocusNodeSet.has(node.id);
         const isTarget = node.id === simTargetId;
         const isFailed = simFailedNodeIds.has(node.id);
 
-        if (isTarget) {
+        if (isFiberEndpoint) {
+          targetColor.copy(fiberFocusCol);
+          targetEmissive = isPaper ? 0.65 : 1.75;
+          targetScale = 1.28;
+        } else if (hasFiberFocus) {
+          targetColor.copy(baseHue).lerp(bgCol, 0.55);
+          targetEmissive = isPaper ? 0.01 : 0.08;
+          targetScale = 0.92;
+        } else if (isTarget) {
           targetColor.copy(emberCol);
           targetEmissive = isPaper ? 0.45 : 1.25;
           targetScale = 1.12;
@@ -776,21 +794,6 @@ export const Nodes: React.FC = () => {
     };
   }, [hoveredNode, degrees, edges]);
 
-  // Max 10 neighbor labels during hover lens (instrument mode only)
-  const neighborNodes = useMemo(() => {
-    if (!hoveredNodeId || mode === 'descent') return [];
-    const list: typeof nodes = [];
-    const neighborIds = adjacency.get(hoveredNodeId) || [];
-    for (const nId of neighborIds) {
-      if (nId !== selectedNodeId) {
-        const found = nodes.find((n) => n.id === nId);
-        if (found) list.push(found);
-      }
-      if (list.length >= 10) break;
-    }
-    return list;
-  }, [hoveredNodeId, mode, adjacency, nodes, selectedNodeId]);
-
   if (nodes.length === 0) {
     return null;
   }
@@ -863,26 +866,6 @@ export const Nodes: React.FC = () => {
           </div>
         </Html>
       )}
-
-      {/* Degree-1 Neighbor Labels during hover lens (max 10, 11px, muted) */}
-      {mode === 'instrument' && neighborNodes.map((neighbor) => {
-        const pos = positions.get(neighbor.id);
-        const r = radii.get(neighbor.id) || 1.2;
-        if (!pos) return null;
-        return (
-          <Html
-            key={`lens-neighbor-${neighbor.id}`}
-            position={[pos.x, pos.y + r + 1.2, pos.z]}
-            center
-            transform={false}
-            style={{ pointerEvents: 'none' }}
-          >
-            <div className="bg-surface border border-hairline px-1.5 py-0.5 text-muted font-sans text-[11px] whitespace-nowrap select-none rounded-[2px]">
-              {neighbor.entityName}
-            </div>
-          </Html>
-        );
-      })}
 
       {/* Selected Node Label */}
       {selectedNode && selectedPos && selectedNode.id !== hoveredNodeId && mode === 'instrument' && queryMode !== 'trace' && queryMode !== 'dependencies' && (

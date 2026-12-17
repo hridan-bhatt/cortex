@@ -9,6 +9,8 @@ const NIGHT_BG = new THREE.Color('#0B0D12');
 const PAPER_BG = new THREE.Color('#E6E0D3');
 const NIGHT_EMBER = new THREE.Color('#FF4553');
 const PAPER_EMBER = new THREE.Color('#A82240');
+const NIGHT_FIBER_FOCUS = new THREE.Color('#22D3EE');
+const PAPER_FIBER_FOCUS = new THREE.Color('#0284C7');
 
 function hashString(str: string): number {
   let h = 5381;
@@ -78,6 +80,17 @@ export const Fibers: React.FC = () => {
   const whatIfData = useCortexStore((state) => state.whatIfData);
   const impactData = useCortexStore((state) => state.impactData);
   const simFailedNodeIds = useCortexStore((state) => state.simFailedNodeIds);
+  const fiberFocus = useCortexStore((state) => state.fiberFocus);
+
+  const fiberFocusEdgeSet = useMemo(() => {
+    const set = new Set<string>();
+    if (!fiberFocus?.edges) return set;
+    for (const e of fiberFocus.edges) {
+      set.add(`${e.sourceId}->${e.targetId}`);
+      set.add(`${e.targetId}->${e.sourceId}`);
+    }
+    return set;
+  }, [fiberFocus]);
 
 
   const pathEdgeSet = useMemo(() => {
@@ -517,12 +530,13 @@ export const Fibers: React.FC = () => {
     triggerGlobalFiberPulse = (targetNodeId: string, timestamp: number) => {
       const pulseAttrCurr = aPulseAttrRef.current;
       if (!pulseAttrCurr) return;
+      const pulseTime = uTimeUniform.value > 0 ? uTimeUniform.value : timestamp;
 
       let changed = false;
       for (const r of rangesRef.current) {
         if (r.targetId === targetNodeId) {
           for (let v = 0; v < r.count; v++) {
-            pulseAttrCurr.setX(r.start + v, timestamp);
+            pulseAttrCurr.setX(r.start + v, pulseTime);
           }
           changed = true;
         }
@@ -535,6 +549,7 @@ export const Fibers: React.FC = () => {
     triggerGlobalHopPulse = (sourceId: string, targetId: string, timestamp: number) => {
       const pulseAttrCurr = aPulseAttrRef.current;
       if (!pulseAttrCurr) return;
+      const pulseTime = uTimeUniform.value > 0 ? uTimeUniform.value : timestamp;
 
       let changed = false;
       for (const r of rangesRef.current) {
@@ -543,7 +558,7 @@ export const Fibers: React.FC = () => {
           (r.sourceId === targetId && r.targetId === sourceId)
         ) {
           for (let v = 0; v < r.count; v++) {
-            pulseAttrCurr.setX(r.start + v, timestamp);
+            pulseAttrCurr.setX(r.start + v, pulseTime);
           }
           changed = true;
         }
@@ -724,7 +739,7 @@ export const Fibers: React.FC = () => {
     const restMix = complexityMode === 'min' ? 0.90 : (theme === 'paper' ? 0.30 : 0.62);
     const restGlow = complexityMode === 'min' ? 0.15 : (theme === 'paper' ? 0.0 : 0.45);
 
-    const targetStateKey = `${theme}:${mode}:${queryMode}:${activeNodeId || ''}:${hoveredFiber?.edgeIndex ?? -1}:${cyclesHoveredCycleId || ''}:${traceData?.found ? 't' : ''}:${reverseDepsData ? `r:${reverseDepsData.direction || ''}` : ''}:${simFailedNodeIds.size}:${whatIfData ? 'w' : ''}:${impactData ? 'i' : ''}:${complexityMode}`;
+    const targetStateKey = `${theme}:${mode}:${queryMode}:${activeNodeId || ''}:${hoveredFiber?.edgeIndex ?? -1}:${cyclesHoveredCycleId || ''}:${traceData?.found ? 't' : ''}:${reverseDepsData ? `r:${reverseDepsData.direction || ''}` : ''}:${simFailedNodeIds.size}:${fiberFocus?.timestamp || 0}:${whatIfData ? 'w' : ''}:${impactData ? 'i' : ''}:${complexityMode}`;
     const updateTargets = targetStateKey !== lastTargetStateKeyRef.current;
     if (updateTargets) {
       lastTargetStateKeyRef.current = targetStateKey;
@@ -769,6 +784,7 @@ export const Fibers: React.FC = () => {
         let targetGlowVal = restGlow;
         let targetRiverActive = 0.0;
         let isEmberCascade = false;
+        let isFiberFocusHighlight = false;
 
         if (isDescent) {
           mixBg = theme === 'paper' ? 0.25 : 0.45; // Calibrated descent palette
@@ -782,6 +798,18 @@ export const Fibers: React.FC = () => {
           mixBg = Math.max(0.0, restMix - 0.20); // Near edges catch reflection whisper
           targetGlowVal = theme === 'paper' ? 0.15 : 0.85;
           targetRiverActive = 0.0;
+        } else if (queryMode === 'simulate' && fiberFocusEdgeSet.size > 0) {
+          const edgeKey = `${range.sourceId}->${range.targetId}`;
+          if (fiberFocusEdgeSet.has(edgeKey)) {
+            mixBg = 0.0;
+            isFiberFocusHighlight = true;
+            targetGlowVal = theme === 'paper' ? 0.65 : 2.1;
+            targetRiverActive = 1.0;
+          } else {
+            mixBg = Math.min(0.84, restMix + 0.22);
+            targetGlowVal = theme === 'paper' ? 0.0 : 0.12;
+            targetRiverActive = 0.0;
+          }
         } else if (queryMode === 'simulate' && simFailedNodeIds.size > 0) {
           const bothFailed = simFailedNodeIds.has(range.sourceId) && simFailedNodeIds.has(range.targetId);
           const touchesFailed = simFailedNodeIds.has(range.sourceId) || simFailedNodeIds.has(range.targetId);
@@ -879,6 +907,7 @@ export const Fibers: React.FC = () => {
           const stratumColors = theme === 'paper' ? stratumColorsPaper : stratumColorsNight;
           const activeBg = theme === 'paper' ? PAPER_BG : NIGHT_BG;
           const emberCol = theme === 'paper' ? PAPER_EMBER : NIGHT_EMBER;
+          const fiberFocusCol = theme === 'paper' ? PAPER_FIBER_FOCUS : NIGHT_FIBER_FOCUS;
           const srcHue = stratumColors[range.sourceStratum] || activeBg;
           const tgtHue = stratumColors[range.targetStratum] || activeBg;
 
@@ -887,7 +916,11 @@ export const Fibers: React.FC = () => {
           let gVal = THREE.MathUtils.lerp(srcHue.g, tgtHue.g, t);
           let bVal = THREE.MathUtils.lerp(srcHue.b, tgtHue.b, t);
 
-          if (isEmberCascade) {
+          if (isFiberFocusHighlight) {
+            rVal = THREE.MathUtils.lerp(rVal, fiberFocusCol.r, 0.90);
+            gVal = THREE.MathUtils.lerp(gVal, fiberFocusCol.g, 0.90);
+            bVal = THREE.MathUtils.lerp(bVal, fiberFocusCol.b, 0.90);
+          } else if (isEmberCascade) {
             rVal = THREE.MathUtils.lerp(rVal, emberCol.r, 0.75);
             gVal = THREE.MathUtils.lerp(gVal, emberCol.g, 0.75);
             bVal = THREE.MathUtils.lerp(bVal, emberCol.b, 0.75);
