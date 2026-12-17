@@ -206,6 +206,21 @@ const CameraController: React.FC = () => {
   const goalLookAt = useRef(new THREE.Vector3());
   const isZoomDamping = useRef<boolean>(false);
 
+  // Pre-zoom anchor pose saved when zooming in so zoom-out smoothly returns to it
+  const zoomAnchorRef = useRef<{
+    active: boolean;
+    cam: THREE.Vector3;
+    target: THREE.Vector3;
+    dist: number;
+  }>({
+    active: false,
+    cam: new THREE.Vector3(),
+    target: new THREE.Vector3(),
+    dist: 0,
+  });
+  const anchorHoldUntilStopRef = useRef<boolean>(false);
+  const lastWheelOutTimeRef = useRef<number>(0);
+
   // Initialize goal positions whenever camera position updates via controls
   useEffect(() => {
     goalCamPos.current.copy(camera.position);
@@ -254,6 +269,8 @@ const CameraController: React.FC = () => {
     isGliding.current = true;
     isRetargeting.current = false;
     isZoomDamping.current = false;
+    zoomAnchorRef.current.active = false;
+    anchorHoldUntilStopRef.current = false;
   };
 
   // Helper: compute bounding box framing
@@ -603,6 +620,8 @@ const CameraController: React.FC = () => {
     isGliding.current = false;
     currentGlideMetadata.current = null;
     isZoomDamping.current = false;
+    zoomAnchorRef.current.active = false;
+    anchorHoldUntilStopRef.current = false;
   }, [selectedNodeId, positions, camera, mode]);
 
   // 6. Phase 1 Fly-To on Search Select (1.1s easeOutCubic, context distance 3.2x neighborhood radius)
@@ -681,16 +700,28 @@ const CameraController: React.FC = () => {
     const el = gl.domElement;
     if (!el) return;
 
+    const controls = controlsRef.current;
+    const onControlsStart = () => {
+      // Let OrbitControls drag/pan cleanly without fighting an active wheel damping goal
+      isZoomDamping.current = false;
+      anchorHoldUntilStopRef.current = false;
+    };
+    controls?.addEventListener('start', onControlsStart);
+
     const onWheel = (e: WheelEvent) => {
       if (mode !== 'instrument') return;
       e.preventDefault();
       clearBracketTarget();
 
-      const controls = controlsRef.current;
-      if (!controls) return;
+      const activeControls = controlsRef.current;
+      if (!activeControls) return;
 
       if (e.shiftKey) {
         // Shift + wheel: pan along camera-right
+        if (!isZoomDamping.current) {
+          goalCamPos.current.copy(camera.position);
+          goalLookAt.current.copy(activeControls.target);
+        }
         const camRight = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion).normalize();
         const panStep = e.deltaY * 0.08;
         goalCamPos.current.addScaledVector(camRight, panStep);
@@ -699,47 +730,128 @@ const CameraController: React.FC = () => {
         return;
       }
 
-      const rect = el.getBoundingClientRect();
-      const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-      const ndcY = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-
-      const raycaster = new THREE.Raycaster();
-      raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
-
-      const target = controls.target;
-      const camForward = new THREE.Vector3();
-      camera.getWorldDirection(camForward);
-      const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(camForward, target);
-
-      const P = new THREE.Vector3();
-      if (!raycaster.ray.intersectPlane(plane, P)) {
-        P.copy(target);
-      }
-
+      const now = performance.now();
       const step = THREE.MathUtils.clamp(Math.abs(e.deltaY) * 0.0016, 0.04, 0.22);
+      const isZoomOut = e.deltaY > 0;
       // deltaY > 0: zoom out (f > 1); deltaY < 0: zoom in (f < 1)
-      const f = e.deltaY > 0 ? 1 + step : 1 - step;
+      const f = isZoomOut ? 1 + step : 1 - step;
 
-      const currCam = isZoomDamping.current ? goalCamPos.current : camera.position;
-      const currTgt = isZoomDamping.current ? goalLookAt.current : target;
+      const currCam = (isZoomDamping.current ? goalCamPos.current : camera.position).clone();
+      const currTgt = (isZoomDamping.current ? goalLookAt.current : activeControls.target).clone();
+      const currDist = Math.max(currCam.distanceTo(currTgt), 0.001);
 
-      const newCam = P.clone().add(currCam.clone().sub(P).multiplyScalar(f));
-      const newTgt = P.clone().add(currTgt.clone().sub(P).multiplyScalar(f));
-
-      const dist = newCam.distanceTo(newTgt);
       const fd = useCortexStore.getState().frameDistance;
       const wheelMaxDist = fd > 0 ? Math.min(340, Math.max(220, Math.round(fd * 1.25))) : 320;
-      const clampedDist = THREE.MathUtils.clamp(dist, 14, wheelMaxDist);
-      const scaleAdj = clampedDist / (dist || 1);
+      const anchor = zoomAnchorRef.current;
 
-      goalCamPos.current.copy(P.clone().add(currCam.clone().sub(P).multiplyScalar(f * scaleAdj)));
-      goalLookAt.current.copy(P.clone().add(currTgt.clone().sub(P).multiplyScalar(f * scaleAdj)));
+      if (!isZoomOut) {
+        // Save the pose when zoom-in begins so zooming out returns smoothly to this exact angle/view
+        anchorHoldUntilStopRef.current = false;
+        if (!anchor.active) {
+          anchor.active = true;
+          anchor.cam.copy(currCam);
+          anchor.target.copy(currTgt);
+          anchor.dist = currDist;
+        }
+
+        const rect = el.getBoundingClientRect();
+        const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+        const ndcY = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+
+        // Cast from the ideal goal camera (rather than lagged damped camera) so cursor stays locked on node
+        const virtCam = (camera as THREE.PerspectiveCamera).clone();
+        virtCam.position.copy(currCam);
+        virtCam.up.copy(camera.up);
+        virtCam.lookAt(currTgt);
+        virtCam.updateMatrixWorld(true);
+
+        const raycaster = new THREE.Raycaster();
+        raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), virtCam);
+
+        const state = useCortexStore.getState();
+        const hoveredPos = state.hoveredNodeId ? state.positions.get(state.hoveredNodeId) : undefined;
+        const planeOrigin = hoveredPos
+          ? new THREE.Vector3(hoveredPos.x, hoveredPos.y, hoveredPos.z)
+          : currTgt;
+
+        const camForward = new THREE.Vector3();
+        virtCam.getWorldDirection(camForward);
+        const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(camForward, planeOrigin);
+
+        const P = new THREE.Vector3();
+        if (!raycaster.ray.intersectPlane(plane, P)) {
+          P.copy(planeOrigin);
+        }
+
+        const newCam = P.clone().add(currCam.clone().sub(P).multiplyScalar(f));
+        const newTgt = P.clone().add(currTgt.clone().sub(P).multiplyScalar(f));
+
+        const dist = newCam.distanceTo(newTgt);
+        const clampedDist = THREE.MathUtils.clamp(dist, 14, wheelMaxDist);
+        const scaleAdj = clampedDist / (dist || 1);
+
+        goalCamPos.current.copy(P.clone().add(currCam.clone().sub(P).multiplyScalar(f * scaleAdj)));
+        goalLookAt.current.copy(P.clone().add(currTgt.clone().sub(P).multiplyScalar(f * scaleAdj)));
+        isZoomDamping.current = true;
+        return;
+      }
+
+      // Zoom out: if returning from an active zoom-in, glide smoothly back toward the saved anchor
+      if (anchor.active) {
+        const nextDist = currDist * f;
+        if (nextDist >= anchor.dist - 0.1) {
+          goalCamPos.current.copy(anchor.cam);
+          goalLookAt.current.copy(anchor.target);
+          anchor.active = false;
+          anchorHoldUntilStopRef.current = true;
+          lastWheelOutTimeRef.current = now;
+          isZoomDamping.current = true;
+          return;
+        }
+
+        const alpha = THREE.MathUtils.clamp(
+          (nextDist - currDist) / Math.max(anchor.dist - currDist, 0.001),
+          0,
+          1
+        );
+
+        const dirCurr = currCam.clone().sub(currTgt).normalize();
+        const dirAnchor = anchor.cam.clone().sub(anchor.target).normalize();
+        const deltaQuat = new THREE.Quaternion().setFromUnitVectors(dirCurr, dirAnchor);
+        const stepQuat = new THREE.Quaternion().slerp(deltaQuat, alpha);
+        const newDir = dirCurr.applyQuaternion(stepQuat).normalize();
+
+        const newTgt = currTgt.clone().lerp(anchor.target, alpha);
+        const newCam = newTgt.clone().addScaledVector(newDir, nextDist);
+
+        goalCamPos.current.copy(newCam);
+        goalLookAt.current.copy(newTgt);
+        isZoomDamping.current = true;
+        return;
+      }
+
+      // Hold cleanly at the anchor through trailing wheel/trackpad inertia of the same zoom-out gesture
+      if (anchorHoldUntilStopRef.current && now - lastWheelOutTimeRef.current < 260) {
+        lastWheelOutTimeRef.current = now;
+        goalCamPos.current.copy(anchor.cam);
+        goalLookAt.current.copy(anchor.target);
+        isZoomDamping.current = true;
+        return;
+      }
+      anchorHoldUntilStopRef.current = false;
+
+      // Already unzoomed: dolly radially away from target without shifting target vertically
+      const radialDir = currCam.clone().sub(currTgt).normalize();
+      const clampedOutDist = THREE.MathUtils.clamp(currDist * f, 14, wheelMaxDist);
+      goalCamPos.current.copy(currTgt).addScaledVector(radialDir, clampedOutDist);
+      goalLookAt.current.copy(currTgt);
       isZoomDamping.current = true;
     };
 
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => {
       el.removeEventListener('wheel', onWheel);
+      controls?.removeEventListener('start', onControlsStart);
     };
   }, [gl, camera, mode, clearBracketTarget]);
 
